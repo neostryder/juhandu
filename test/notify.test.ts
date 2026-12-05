@@ -89,6 +89,74 @@ test("a digest leaves out private feeds and renders hostile text safely", async 
   store.close();
 });
 
+test("SMTP finishes before a pending Cresset copy and keeps the email content private", async () => {
+  const { store, briefing, briefer, secrets } = await fixture();
+  try {
+    const mails: Mail[] = [];
+    const copies: { fields: Record<string, unknown>; options: Record<string, unknown>; directOk: boolean }[] = [];
+    let mode = "cresset", url = "https://cresset.example.test", hasToken = true;
+    const notifier = new Notifier({
+      store, secrets, getBriefing: (id) => briefer.get(id) ?? undefined, clock: () => NOW,
+      mailer: async (_server, mail) => void mails.push(mail),
+      cressetClient: "stub",
+      loadCresset: async () => ({
+        loadConfig: () => ({ default_mode: "both", senders: { "juhandu-email": { mode, defaults: { body: "private default" } } } }),
+        senderConfig: () => ({ url }),
+        getToken: () => {
+          if (!hasToken) throw new Error("no credential");
+          return "stub";
+        },
+        sendEvent: async (fields, name, { cfg, fallback }) => {
+          copies.push({ fields, options: cfg.senders![name]!, directOk: fallback() });
+          await new Promise(() => {});
+        },
+      }),
+    });
+    await notifier.update("email", { enabled: true, host: "smtp.example.com", from: "from@example.com", to: ["to@example.com"] });
+
+    let result: string | undefined;
+    const delivery = notifier.deliverBriefing(briefing.id).then((results) => { result = results[0]?.result; });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(result, "sent");
+    await delivery;
+    assert.equal(mails.length, 1);
+    assert.match(mails[0]!.text, /A plain headline/);
+    assert.equal(copies.length, 0);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(copies, [{
+      fields: {
+        title: "Juhandu briefing delivery", description: "Juhandu processed a briefing with 2 items.",
+        category: "digest", kind: "digest", scope: "owner", class: "briefing-email", severity: 4,
+        fingerprint: `juhandu-email-briefing-${briefing.id}`,
+      },
+      options: { mode: "both", remote_config: false, timeout_seconds: 4, defaults: {} },
+      directOk: true,
+    }]);
+
+    for (const settings of [
+      { mode: "direct", url, hasToken: true },
+      { mode: "", url, hasToken: true },
+      { mode: "both", url: "", hasToken: true },
+      { mode: "both", url, hasToken: false },
+    ]) {
+      ({ mode, url, hasToken } = settings);
+      assert.equal((await notifier.deliverBriefing(briefing.id, { force: true }))[0]?.result, "sent");
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(copies.length, 1);
+    }
+
+    hasToken = true;
+    await notifier.update("email", { includePrivate: true });
+    await notifier.deliverBriefing(briefing.id, { force: true });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(mails.length, 6);
+    assert.match(mails[5]!.text, /Quarterly/);
+    assert.equal(copies.length, 1);
+  } finally {
+    store.close();
+  }
+});
+
 test("a long digest is split under each channel's limit", () => {
   const entries = Array.from({ length: 80 }, (_, i) => ({ text: `Headline number ${i} `.repeat(12), unchecked: false, headlineOnly: false, pinned: false, links: [{ title: "Read", source: "S", url: `https://x.example/${i}` }] }));
   const digest = { briefingId: 1, title: "t", period: "p", entryCount: 80, sections: [{ folder: "F", entries, omitted: 0 }], withheld: 0 };

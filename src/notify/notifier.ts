@@ -1,6 +1,8 @@
 // Delivery of a briefing to email, Telegram and Discord. A daily briefing goes out once to every channel that is on and complete;
 // a failed send is retried a few times, then reported on the Connect screen. Private feeds are never sent to Telegram or Discord, and only to
 // email when that channel is told to include them. Secrets (the SMTP password, the Telegram or Discord bot token, the webhook address) live in the SecretStore only.
+import { pathToFileURL } from "node:url";
+import { Worker, workerData } from "node:worker_threads";
 import type { Briefing } from "../briefing/briefer.ts";
 import type { SecretStore } from "../secrets/store.ts";
 import type { Delivery, Store } from "../store/store.ts";
@@ -83,6 +85,47 @@ export interface ChannelStatus {
   last: { briefingId: number; status: Delivery["status"]; at: string; error: string } | null;
 }
 
+interface CressetConfig {
+  senders?: Record<string, Record<string, unknown>>;
+}
+
+interface CressetClient {
+  loadConfig(): CressetConfig;
+  senderConfig(cfg: CressetConfig, name: string): { url?: string };
+  getToken(sender: Record<string, unknown>): string;
+  sendEvent(fields: Record<string, unknown>, sender: string, options: {
+    cfg: CressetConfig;
+    token: string;
+    fallback: () => boolean;
+  }): Promise<unknown>;
+}
+
+interface CressetCopy {
+  client: string;
+  name: string;
+  fields: Record<string, unknown>;
+  directOk: boolean;
+}
+
+async function sendCopy({ client, name, fields, directOk }: CressetCopy, load = (path: string): Promise<CressetClient> => import(pathToFileURL(path).href)): Promise<void> {
+  const { loadConfig, senderConfig, getToken, sendEvent } = await load(client);
+  const cfg = loadConfig();
+  const entry = cfg.senders?.[name];
+  if (entry?.mode !== "both" && entry?.mode !== "cresset") return;
+  const sender = senderConfig(cfg, name);
+  if (!sender.url?.trim()) return;
+  let token: string;
+  try {
+    token = getToken({ ...sender, secret_timeout_seconds: 2 });
+  } catch {
+    return;
+  }
+  cfg.senders = { ...cfg.senders, [name]: { ...entry, mode: "both", remote_config: false, timeout_seconds: 4, defaults: {} } };
+  await sendEvent(fields, name, { cfg, token, fallback: () => directOk });
+}
+
+if (workerData?.juhanduCressetCopy) await sendCopy(workerData.juhanduCressetCopy);
+
 export interface NotifierDeps {
   store: Store;
   secrets?: SecretStore;
@@ -92,6 +135,8 @@ export interface NotifierDeps {
   clock?: () => Date;
   /** Pause between the messages of one digest; tests set it to 0. */
   pauseMs?: number;
+  cressetClient?: string;
+  loadCresset?: (path: string) => Promise<CressetClient>;
 }
 
 /** The SecretStore name for what a channel needs right now. Discord needs a bot token in dm mode and a webhook address otherwise. */
@@ -111,6 +156,8 @@ export class Notifier {
   private readonly mailer: NonNullable<NotifierDeps["mailer"]>;
   private readonly clock: () => Date;
   private readonly pauseMs: number;
+  private readonly cressetClient: string | undefined;
+  private readonly loadCresset: NotifierDeps["loadCresset"];
 
   constructor(deps: NotifierDeps) {
     this.store = deps.store;
@@ -120,6 +167,8 @@ export class Notifier {
     this.mailer = deps.mailer ?? sendMail;
     this.clock = deps.clock ?? (() => new Date());
     this.pauseMs = deps.pauseMs ?? 600;
+    this.cressetClient = deps.cressetClient ?? process.env["CRESSET_CLIENT_PATH"];
+    this.loadCresset = deps.loadCresset;
   }
 
   config(): NotifyConfig {
@@ -319,6 +368,36 @@ export class Notifier {
     await this.transmit(id, testDigest());
   }
 
+  private compareBriefing(id: ChannelId, digest: Digest, directOk: boolean): void {
+    if (!this.cressetClient || (id === "email" && this.config().email.includePrivate)) return;
+    const name = `juhandu-${id}`;
+    const copy: CressetCopy = {
+      client: this.cressetClient, name, directOk,
+      fields: {
+        title: "Juhandu briefing delivery", description: `Juhandu processed a briefing with ${digest.entryCount} items.`,
+        category: "digest", kind: "digest", scope: "owner", class: `briefing-${id}`, severity: 4,
+        fingerprint: `${name}-briefing-${digest.briefingId}`,
+      },
+    };
+    const failed = () => console.warn("Cresset could not process the briefing.");
+    if (this.loadCresset) {
+      setImmediate(() => { void sendCopy(copy, this.loadCresset).catch(failed); });
+      return;
+    }
+    try {
+      // The kit can block on disk or a credential command.
+      const worker = new Worker(new URL(import.meta.url), { execArgv: [], workerData: { juhanduCressetCopy: copy } });
+      const deadline = setTimeout(() => {
+        failed();
+        void worker.terminate();
+      }, 10_000);
+      worker.once("error", failed);
+      worker.once("exit", () => clearTimeout(deadline));
+    } catch {
+      failed();
+    }
+  }
+
   private digestFor(id: ChannelId, briefing: Briefing): Digest {
     const tiers = this.store.itemTiers(briefing.sections.flatMap((s) => s.entries.flatMap((e) => e.links.map((l) => l.id))));
     return buildDigest(briefing, tiers, { includePrivate: id === "email" && this.config().email.includePrivate });
@@ -357,8 +436,10 @@ export class Notifier {
         results.push({ channel: status.id, result: "skipped", detail: "Nothing to send" });
         continue;
       }
+      let directOk = false;
       try {
         await this.transmit(status.id, digest);
+        directOk = true;
         this.store.saveDelivery({ briefingId, channel: status.id, status: "sent", attempts, lastError: "", nextAttemptAt: null, deliveredAt: this.clock().toISOString() }, now);
         results.push({ channel: status.id, result: "sent", detail: `${digest.entryCount} items` });
       } catch (error) {
@@ -367,6 +448,7 @@ export class Notifier {
         this.store.saveDelivery({ briefingId, channel: status.id, status: giveUp ? "failed" : "retry", attempts, lastError: message, nextAttemptAt: giveUp ? null : new Date(now.getTime() + RETRY_MINUTES * 60_000 * attempts).toISOString(), deliveredAt: null }, now);
         results.push({ channel: status.id, result: giveUp ? "failed" : "retry", detail: message });
       }
+      this.compareBriefing(status.id, digest, directOk);
     }
     return results;
   }
