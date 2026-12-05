@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/api/server.ts";
@@ -89,71 +92,98 @@ test("a digest leaves out private feeds and renders hostile text safely", async 
   store.close();
 });
 
-test("SMTP finishes before a pending Cresset copy and keeps the email content private", async () => {
+test("Cresset acknowledgments complete briefing delivery and failures fall back without spooling", { timeout: 20_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "juhandu-cresset-"));
   const { store, briefing, briefer, secrets } = await fixture();
   try {
+    const client = join(dir, "stub.mjs");
+    await writeFile(client, String.raw`
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+const name = "juhandu-email";
+const settings = JSON.parse(readFileSync(new URL("settings.json", import.meta.url)));
+export const loadConfig = () => ({
+  default_mode: "cresset",
+  senders: settings.mode ? { [name]: { mode: settings.mode } } : {},
+});
+export const senderConfig = () => ({ name, url: settings.url, defaults: { body: "private default" } });
+export const getToken = (sender) => {
+  if (!settings.hasToken || sender.secret_timeout_seconds !== 2) throw new Error("no credential");
+  return "stub";
+};
+export const buildEvent = (fields, sender) => ({ ...sender.defaults, ...fields });
+export async function httpPost(url, path, token, event, timeout) {
+  if (url !== settings.url || path !== "/v1/events" || token !== "stub" || timeout !== 4) {
+    throw new Error("unexpected request");
+  }
+  appendFileSync(new URL("attempts", import.meta.url), JSON.stringify(event) + "\n");
+  if (settings.outcome === "offline") throw new Error("offline");
+  if (settings.outcome === "hang") {
+    await new Promise((resolve) => setTimeout(resolve, 11_000));
+    writeFileSync(new URL("late", import.meta.url), "");
+  }
+  return { status: settings.outcome === "reject" ? 503 : 201, body: { delivered: false } };
+}
+export function sendEvent() {
+  writeFileSync(new URL("spool", import.meta.url), "");
+  throw new Error("unexpected retry path");
+}
+`);
     const mails: Mail[] = [];
-    const copies: { fields: Record<string, unknown>; options: Record<string, unknown>; directOk: boolean }[] = [];
-    let mode = "cresset", url = "https://cresset.example.test", hasToken = true;
     const notifier = new Notifier({
       store, secrets, getBriefing: (id) => briefer.get(id) ?? undefined, clock: () => NOW,
-      mailer: async (_server, mail) => void mails.push(mail),
-      cressetClient: "stub",
-      loadCresset: async () => ({
-        loadConfig: () => ({ default_mode: "both", senders: { "juhandu-email": { mode, defaults: { body: "private default" } } } }),
-        senderConfig: () => ({ url }),
-        getToken: () => {
-          if (!hasToken) throw new Error("no credential");
-          return "stub";
-        },
-        sendEvent: async (fields, name, { cfg, fallback }) => {
-          copies.push({ fields, options: cfg.senders![name]!, directOk: fallback() });
-          await new Promise(() => {});
-        },
-      }),
+      mailer: async (_server, mail) => void mails.push(mail), cressetClient: client,
     });
     await notifier.update("email", { enabled: true, host: "smtp.example.com", from: "from@example.com", to: ["to@example.com"] });
+    const url = "https://cresset.example.test";
+    const settings = (overrides: Record<string, unknown>) =>
+      writeFile(join(dir, "settings.json"), JSON.stringify({ mode: "cresset", url, hasToken: true, ...overrides }));
+    const attempts = async () => (await readFile(join(dir, "attempts"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    const deliver = (force = true) => notifier.deliverBriefing(briefing.id, { force });
 
-    let result: string | undefined;
-    const delivery = notifier.deliverBriefing(briefing.id).then((results) => { result = results[0]?.result; });
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.equal(result, "sent");
-    await delivery;
-    assert.equal(mails.length, 1);
-    assert.match(mails[0]!.text, /A plain headline/);
-    assert.equal(copies.length, 0);
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.deepEqual(copies, [{
-      fields: {
-        title: "Juhandu briefing delivery", description: "Juhandu processed a briefing with 2 items.",
-        category: "digest", kind: "digest", scope: "owner", class: "briefing-email", severity: 4,
-        fingerprint: `juhandu-email-briefing-${briefing.id}`,
-      },
-      options: { mode: "both", remote_config: false, timeout_seconds: 4, defaults: {} },
-      directOk: true,
-    }]);
+    const receipt = {
+      title: "Juhandu briefing delivery", description: "Juhandu processed a briefing with 2 items.",
+      category: "digest", kind: "digest", scope: "owner", class: "briefing-email", severity: 4,
+      fingerprint: `juhandu-email-briefing-${briefing.id}`,
+    };
+    await settings({});
+    assert.equal((await deliver(false))[0]?.result, "sent");
+    assert.equal((await deliver(false))[0]?.detail, "Already handled");
+    await settings({ mode: "both" });
+    assert.equal((await deliver())[0]?.result, "sent");
+    assert.equal(mails.length, 0);
+    assert.deepEqual(await attempts(), [receipt, receipt]);
 
-    for (const settings of [
-      { mode: "direct", url, hasToken: true },
-      { mode: "", url, hasToken: true },
-      { mode: "both", url: "", hasToken: true },
-      { mode: "both", url, hasToken: false },
-    ]) {
-      ({ mode, url, hasToken } = settings);
-      assert.equal((await notifier.deliverBriefing(briefing.id, { force: true }))[0]?.result, "sent");
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      assert.equal(copies.length, 1);
+    for (const outcome of ["offline", "reject", "hang"]) {
+      await settings({ outcome });
+      const before: number = mails.length;
+      const started = performance.now();
+      assert.equal((await deliver())[0]?.result, "sent");
+      assert.ok(performance.now() - started < 12_000, `${outcome} fallback exceeded its deadline`);
+      assert.equal(mails.length, before + 1);
+      assert.match(mails[before]!.text, /A plain headline/);
+      assert.equal((await deliver(false))[0]?.detail, "Already handled");
+      assert.equal(mails.length, before + 1);
+    }
+    assert.deepEqual(await attempts(), Array.from({ length: 5 }, () => receipt));
+
+    for (const config of [{ mode: "direct" }, { mode: "" }, { url: "" }, { hasToken: false }]) {
+      await settings(config);
+      const before: number = mails.length;
+      assert.equal((await deliver())[0]?.result, "sent");
+      assert.equal(mails.length, before + 1);
     }
 
-    hasToken = true;
+    await settings({});
     await notifier.update("email", { includePrivate: true });
-    await notifier.deliverBriefing(briefing.id, { force: true });
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.equal(mails.length, 6);
-    assert.match(mails[5]!.text, /Quarterly/);
-    assert.equal(copies.length, 1);
+    assert.equal((await deliver())[0]?.result, "sent");
+    assert.equal(mails.length, 8);
+    assert.match(mails[7]!.text, /Quarterly/);
+    assert.equal((await attempts()).length, 5);
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    assert.deepEqual((await readdir(dir)).sort(), ["attempts", "settings.json", "stub.mjs"]);
   } finally {
     store.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

@@ -2,7 +2,7 @@
 // a failed send is retried a few times, then reported on the Connect screen. Private feeds are never sent to Telegram or Discord, and only to
 // email when that channel is told to include them. Secrets (the SMTP password, the Telegram or Discord bot token, the webhook address) live in the SecretStore only.
 import { pathToFileURL } from "node:url";
-import { Worker, workerData } from "node:worker_threads";
+import { Worker, parentPort, workerData } from "node:worker_threads";
 import type { Briefing } from "../briefing/briefer.ts";
 import type { SecretStore } from "../secrets/store.ts";
 import type { Delivery, Store } from "../store/store.ts";
@@ -91,40 +91,36 @@ interface CressetConfig {
 
 interface CressetClient {
   loadConfig(): CressetConfig;
-  senderConfig(cfg: CressetConfig, name: string): { url?: string };
+  senderConfig(cfg: CressetConfig, name: string): Record<string, unknown> & { url?: string };
   getToken(sender: Record<string, unknown>): string;
-  sendEvent(fields: Record<string, unknown>, sender: string, options: {
-    cfg: CressetConfig;
-    token: string;
-    fallback: () => boolean;
-  }): Promise<unknown>;
+  buildEvent(fields: Record<string, unknown>, sender: Record<string, unknown>): Record<string, unknown>;
+  httpPost(url: string, path: string, token: string, event: Record<string, unknown>, timeoutSeconds: number): Promise<{ status: number }>;
 }
 
-interface CressetCopy {
+interface CressetAttempt {
   client: string;
   name: string;
   fields: Record<string, unknown>;
-  directOk: boolean;
 }
 
-async function sendCopy({ client, name, fields, directOk }: CressetCopy, load = (path: string): Promise<CressetClient> => import(pathToFileURL(path).href)): Promise<void> {
-  const { loadConfig, senderConfig, getToken, sendEvent } = await load(client);
+async function sendCresset({ client, name, fields }: CressetAttempt): Promise<boolean> {
+  const { loadConfig, senderConfig, getToken, buildEvent, httpPost }: CressetClient = await import(pathToFileURL(client).href);
   const cfg = loadConfig();
   const entry = cfg.senders?.[name];
-  if (entry?.mode !== "both" && entry?.mode !== "cresset") return;
+  // Legacy "both" uses Cresset first with direct delivery as fallback.
+  if (entry?.mode !== "both" && entry?.mode !== "cresset") return false;
   const sender = senderConfig(cfg, name);
-  if (!sender.url?.trim()) return;
-  let token: string;
-  try {
-    token = getToken({ ...sender, secret_timeout_seconds: 2 });
-  } catch {
-    return;
-  }
-  cfg.senders = { ...cfg.senders, [name]: { ...entry, mode: "both", remote_config: false, timeout_seconds: 4, defaults: {} } };
-  await sendEvent(fields, name, { cfg, token, fallback: () => directOk });
+  if (!sender.url?.trim()) return false;
+  const token = getToken({ ...sender, secret_timeout_seconds: 2 });
+  const event = buildEvent(fields, { ...sender, defaults: {} });
+  // The kit's sendEvent spools failures, which could duplicate the fallback later.
+  const { status } = await httpPost(sender.url, "/v1/events", token, event, 4);
+  return status >= 200 && status < 300;
 }
 
-if (workerData?.juhanduCressetCopy) await sendCopy(workerData.juhanduCressetCopy);
+if (workerData?.juhanduCressetAttempt) {
+  parentPort?.postMessage(await sendCresset(workerData.juhanduCressetAttempt).catch(() => false));
+}
 
 export interface NotifierDeps {
   store: Store;
@@ -136,7 +132,6 @@ export interface NotifierDeps {
   /** Pause between the messages of one digest; tests set it to 0. */
   pauseMs?: number;
   cressetClient?: string;
-  loadCresset?: (path: string) => Promise<CressetClient>;
 }
 
 /** The SecretStore name for what a channel needs right now. Discord needs a bot token in dm mode and a webhook address otherwise. */
@@ -157,7 +152,6 @@ export class Notifier {
   private readonly clock: () => Date;
   private readonly pauseMs: number;
   private readonly cressetClient: string | undefined;
-  private readonly loadCresset: NotifierDeps["loadCresset"];
 
   constructor(deps: NotifierDeps) {
     this.store = deps.store;
@@ -168,7 +162,6 @@ export class Notifier {
     this.clock = deps.clock ?? (() => new Date());
     this.pauseMs = deps.pauseMs ?? 600;
     this.cressetClient = deps.cressetClient ?? process.env["CRESSET_CLIENT_PATH"];
-    this.loadCresset = deps.loadCresset;
   }
 
   config(): NotifyConfig {
@@ -368,34 +361,32 @@ export class Notifier {
     await this.transmit(id, testDigest());
   }
 
-  private compareBriefing(id: ChannelId, digest: Digest, directOk: boolean): void {
-    if (!this.cressetClient || (id === "email" && this.config().email.includePrivate)) return;
+  private async tryCresset(id: ChannelId, digest: Digest): Promise<boolean> {
+    if (!this.cressetClient || (id === "email" && this.config().email.includePrivate)) return false;
     const name = `juhandu-${id}`;
-    const copy: CressetCopy = {
-      client: this.cressetClient, name, directOk,
+    const attempt: CressetAttempt = {
+      client: this.cressetClient, name,
       fields: {
         title: "Juhandu briefing delivery", description: `Juhandu processed a briefing with ${digest.entryCount} items.`,
         category: "digest", kind: "digest", scope: "owner", class: `briefing-${id}`, severity: 4,
         fingerprint: `${name}-briefing-${digest.briefingId}`,
       },
     };
-    const failed = () => console.warn("Cresset could not process the briefing.");
-    if (this.loadCresset) {
-      setImmediate(() => { void sendCopy(copy, this.loadCresset).catch(failed); });
-      return;
-    }
-    try {
+    return new Promise<boolean>((resolve) => {
       // The kit can block on disk or a credential command.
-      const worker = new Worker(new URL(import.meta.url), { execArgv: [], workerData: { juhanduCressetCopy: copy } });
+      const worker = new Worker(new URL(import.meta.url), { execArgv: [], workerData: { juhanduCressetAttempt: attempt } });
       const deadline = setTimeout(() => {
-        failed();
         void worker.terminate();
+        worker.unref();
+        resolve(false);
       }, 10_000);
-      worker.once("error", failed);
-      worker.once("exit", () => clearTimeout(deadline));
-    } catch {
-      failed();
-    }
+      worker.once("message", (accepted) => resolve(accepted === true));
+      worker.once("error", () => resolve(false));
+      worker.once("exit", () => {
+        clearTimeout(deadline);
+        resolve(false);
+      });
+    }).catch(() => false);
   }
 
   private digestFor(id: ChannelId, briefing: Briefing): Digest {
@@ -436,10 +427,8 @@ export class Notifier {
         results.push({ channel: status.id, result: "skipped", detail: "Nothing to send" });
         continue;
       }
-      let directOk = false;
       try {
-        await this.transmit(status.id, digest);
-        directOk = true;
+        if (!(await this.tryCresset(status.id, digest))) await this.transmit(status.id, digest);
         this.store.saveDelivery({ briefingId, channel: status.id, status: "sent", attempts, lastError: "", nextAttemptAt: null, deliveredAt: this.clock().toISOString() }, now);
         results.push({ channel: status.id, result: "sent", detail: `${digest.entryCount} items` });
       } catch (error) {
@@ -448,7 +437,6 @@ export class Notifier {
         this.store.saveDelivery({ briefingId, channel: status.id, status: giveUp ? "failed" : "retry", attempts, lastError: message, nextAttemptAt: giveUp ? null : new Date(now.getTime() + RETRY_MINUTES * 60_000 * attempts).toISOString(), deliveredAt: null }, now);
         results.push({ channel: status.id, result: giveUp ? "failed" : "retry", detail: message });
       }
-      this.compareBriefing(status.id, digest, directOk);
     }
     return results;
   }

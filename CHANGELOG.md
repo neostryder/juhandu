@@ -6,7 +6,7 @@ All notable changes to Juhandu are recorded here. The format follows [Keep a Cha
 
 ### Added
 
-- Enabled briefing channels can send a tier 4 receipt through the Cresset client kit after the direct delivery attempt. Private-feed email stays on SMTP.
+- Configured briefing channels send a tier 4 item-count receipt to Cresset first and use direct delivery only if Cresset does not acknowledge it. Mode `both` behaves like `cresset`. Private-feed email uses SMTP alone.
 
 - [Visible] [UI] **Rule links on the Filtered out screen.** Each rule named in an item's "Hidden by" line now links to the Rules screen, scrolls to that rule, and opens its editor. A rule that has since been deleted appears as plain text.
 - [Visible] [UI] **Wider rule preview.** The rule editor's preview now checks up to 1000 items from the last 30 days instead of the newest 200, using the editor's current scope and kind. Hide rules also show how many matches would be newly hidden.
