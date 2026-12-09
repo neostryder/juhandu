@@ -83,10 +83,10 @@ test("a gateway that advertises its loopback address is called at the address th
   const provider = cogitator(async (url, init) => {
     hosts.push(new URL(url).origin);
     return inner(url, init);
-  }, { gatewayUrl: "http://192.168.2.100:8470" });
+  }, { gatewayUrl: "http://192.0.2.10:8470" });
   const result = await provider.embed({ tier: "public", priority: "background", texts: ["a"] });
   assert.equal(result.vectors.length, 1);
-  assert.deepEqual([...new Set(hosts)], ["http://192.168.2.100:8470"]);
+  assert.deepEqual([...new Set(hosts)], ["http://192.0.2.10:8470"]);
   const local = cogitator(async (url, init) => {
     hosts.push(new URL(url).origin);
     return inner(url, init);
