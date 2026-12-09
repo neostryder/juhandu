@@ -6,8 +6,6 @@ All notable changes to Juhandu are recorded here. The format follows [Keep a Cha
 
 ### Added
 
-- Configured briefing channels send a tier 4 item-count receipt to Cresset first and use direct delivery only if Cresset does not acknowledge it. Mode `both` behaves like `cresset`. Private-feed email uses SMTP alone.
-
 - [Visible] [UI] **Rule links on the Filtered out screen.** Each rule named in an item's "Hidden by" line now links to the Rules screen, scrolls to that rule, and opens its editor. A rule that has since been deleted appears as plain text.
 - [Visible] [UI] **Wider rule preview.** The rule editor's preview now checks up to 1000 items from the last 30 days instead of the newest 200, using the editor's current scope and kind. Hide rules also show how many matches would be newly hidden.
 - [Visible] [UI] **Repeated vote reasons now produce suggested rules.** When 3 or more likes, or 3 or more dislikes, give the same reason, Juhandu drafts a filter rule from the items behind them, tests it against past votes and the newest items, and lists it in Suggested with the votes it is based on. Reasons are grouped by meaning, so differently worded reasons count together. Reasons from private feeds go to local models only.
