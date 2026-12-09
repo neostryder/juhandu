@@ -4,6 +4,8 @@ Juhandu is a self-hosted feed reader that reads your feeds for you. It polls RSS
 
 The AI parts run on a model server on your own machine or on any OpenAI-style endpoint you point it at. Without a model, Juhandu still works as a reader: rules that need no model keep hiding and sorting items, and briefings and pipes show headlines in place of summaries.
 
+A clone needs Node 26 or newer. From the project folder, `pnpm start` serves the app at http://127.0.0.1:8787, and `pnpm install` is needed only for the type checker. `docker compose up -d --build` runs the same app in a container. [docs/SETUP.md](docs/SETUP.md) lists every setting, and the other guides are linked under [More](#more).
+
 ## There is no sign-in yet
 
 Juhandu has no accounts and no password today, and sign-in is planned for a later release. Until then, anyone who can reach the port can read your feeds, change your rules, replace feed logins and see your settings. The server listens only on 127.0.0.1 by default and prints a warning at start-up if `JUHANDU_HOST` points it anywhere else. If you expose it to a network, put a reverse proxy that authenticates every request in front of it, such as Cloudflare Access, and set `JUHANDU_PUBLIC_HOST` to the proxy's public name; without it, the web app's API calls through that name are refused. [docs/SETUP.md](docs/SETUP.md#running-behind-a-reverse-proxy) shows the setup, and [SECURITY.md](SECURITY.md) has the details.
@@ -109,7 +111,7 @@ When several feeds carry the same story, Juhandu finds likely pairs by embedding
 
 ### Briefings
 
-A daily briefing is built once a day after the hour set by `JUHANDU_BRIEFING_HOUR` (7 by default, in the server's local time). It covers the last 24 hours of unread items, up to 12 per folder, with pinned items first, then by taste, then by time. The Briefing screen has Write my briefing for an on-demand one and Plain text for a Markdown copy. Briefings are stored, and the catch-up briefing covers everything unread.
+A daily briefing is built once a day after the hour set by `JUHANDU_BRIEFING_HOUR` (7 by default, in the server's local time). It covers the last 24 hours of unread items, up to 12 per folder, with pinned items first, then by taste, then by time. The Briefing screen has Write my briefing for an on-demand one and Plain text for a Markdown copy. Briefings are stored. The catch-up briefing draws on everything unread, with no time window, and it lists up to 8 entries per folder.
 
 ### Pipes
 
