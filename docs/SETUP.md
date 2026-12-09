@@ -254,6 +254,7 @@ Server and briefing:
 | `JUHANDU_MERGE_SIMILARITY` | `0.82` | How similar two items must be before the judge is asked whether they are the same story. |
 | `JUHANDU_PUBLIC_HOST` | none | Comma-separated host names, besides this machine's own, that the web app and the API answer to. Set it to the public name when Juhandu runs behind a reverse proxy; without it, every API request through that name is refused. |
 | `JUHANDU_PRIVATE_ALLOW` | none | Comma-separated endpoint names that may receive private items. |
+| `CRESSET_CLIENT_PATH` | none | Absolute path of a Cresset client kit. See Cresset below. |
 
 Model adapter and embeddings:
 
@@ -330,11 +331,13 @@ API keys, feed logins, notification passwords and the MCP token live in a secret
 
 New secrets are written to the credential store, or to the folder when there is no credential store. The `env` and `bws` backends are read only.
 
-To hand a secret in as an environment variable, take its name, uppercase it, turn every character other than a letter or digit into `_`, and put `JUHANDU_SECRET_` in front. The secret `notify.telegram.token` becomes `JUHANDU_SECRET_NOTIFY_TELEGRAM_TOKEN`. The names in use are `cogitator/interactive`, `cogitator/background`, `embed/key`, `chat/key`, `transcribe/key`, `vision/key`, `jev/key`, `jev/gateway_token`, `gemini_api_key`, `notify.email.password`, `notify.telegram.token`, `notify.discord.webhook`, `notify.discord.token`, `mcp.token`, and `source/<id>` for each feed login. A key set directly in its own environment variable, such as `JUHANDU_CHAT_KEY`, wins over the stored secret.
-
-Set `CRESSET_CLIENT_PATH` to the absolute path of the installed Node client kit. In the kit config, set the corresponding sender (`juhandu-email`, `juhandu-telegram`, or `juhandu-discord`) to `cresset` and supply a Cresset URL and credential. Mode `both` behaves like `cresset`. An acknowledged item-count receipt completes delivery through Cresset. If Cresset is unavailable or the sender is unconfigured, Juhandu sends the briefing through its original channel. Juhandu does not queue Cresset retries. Email that includes private feeds uses SMTP alone.
+To hand a secret in as an environment variable, take its name, uppercase it, turn every character other than a letter or digit into `_`, and put `JUHANDU_SECRET_` in front. The secret `notify.telegram.token` becomes `JUHANDU_SECRET_NOTIFY_TELEGRAM_TOKEN`. The names in use are `cogitator/interactive`, `cogitator/background`, `embed/key`, `chat/key`, `transcribe/key`, `vision/key`, `youtube/key`, `jev/key`, `jev/gateway_token`, `gemini_api_key`, `notify.email.password`, `notify.telegram.token`, `notify.discord.webhook`, `notify.discord.token`, `mcp.token`, `mail.token`, `trakt/client_id`, `trakt/tokens`, `tmdb/token`, and `source/<id>` for each feed login. A key set directly in its own environment variable, such as `JUHANDU_CHAT_KEY`, wins over the stored secret.
 
 Discord delivery has two ways, chosen on the Connect screen. Posting to a channel uses the webhook address, stored as `notify.discord.webhook`. A direct message uses a Discord bot's token, stored as `notify.discord.token` or handed in as `JUHANDU_SECRET_NOTIFY_DISCORD_TOKEN`, along with your Discord user id, which is kept with the other settings because it is not secret. To copy your user id, turn on Developer Mode in Discord, then right-click your name and choose Copy User ID. Discord delivers the direct message only when the bot shares a server with you and your privacy settings allow direct messages from that server's members. Both secrets can be stored at once, and only the chosen way's secret is used.
+
+## Cresset
+
+`CRESSET_CLIENT_PATH` is the absolute path of an installed Cresset client kit. In the kit config, set the sender for a channel (`juhandu-email`, `juhandu-telegram`, or `juhandu-discord`) to `cresset` or `both` and supply a Cresset URL and credential. Juhandu then sends an item-count receipt for that channel's briefing and treats an acceptance as delivery. Mode `both` uses the same path as `cresset`. If Cresset is unavailable or the sender is unconfigured, the briefing goes out on the original channel, and Juhandu does not queue a separate Cresset retry. Email that includes private feeds skips Cresset and uses SMTP alone.
 
 ## Command-line tools
 
