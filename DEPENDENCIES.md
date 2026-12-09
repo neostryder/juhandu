@@ -8,7 +8,7 @@ Juhandu needs Node 26 or newer, as set by `engines` in `package.json`. Node runs
 
 ## Docker
 
-Docker is an optional way to run Juhandu. The `Dockerfile` builds from the `node:26-alpine` image, copies in the source, and installs no npm packages. Built with `--build-arg VIDEO_TOOLS=true`, the image also gets Alpine's `yt-dlp` and `ffmpeg` packages, the programs listed under Optional programs below; otherwise neither is in it. The image has no credential store programs and no `bws`, so those secret backends show as not available there.
+Docker is an optional way to run Juhandu. The `Dockerfile` builds from the `node:26-alpine` image, copies in the source, and installs no npm packages. The `VIDEO_TOOLS` build argument chooses the video programs: `captions` (the default) adds Alpine's `yt-dlp-core`, `full` or `true` adds `yt-dlp` and `ffmpeg`, and `none` or `false` adds neither. The image has no credential store programs and no `bws`, so those secret backends show as not available there.
 
 ## Development dependencies
 
@@ -17,9 +17,9 @@ These are installed by `pnpm install` and used only for type checking. Versions 
 | Package | Version | License | Why |
 | --- | --- | --- | --- |
 | `typescript` | 7.0.2 | Apache-2.0 | Provides `tsc`, which `pnpm run typecheck` runs over the server code, the browser code and the tests. |
-| `@types/node` | 26.6.4 | MIT | Type definitions for Node's built-in modules. |
+| `@types/node` | 26.6.11 | MIT | Type definitions for Node's built-in modules. |
 | `undici-types` | 8.9.0 | MIT | Type definitions for `fetch` and related classes, required by `@types/node`. |
-| `@typescript/typescript-<platform>` | 7.0.2 | Apache-2.0 | The native compiler binary for the current platform. `typescript` lists one package per platform as optional, and npm installs only the one that matches. |
+| `@typescript/typescript-<platform>` | 7.0.2 | Apache-2.0 | The native compiler binary for the current platform. `typescript` lists one package per platform as optional, and pnpm installs only the one that matches. |
 
 ## Optional programs
 
