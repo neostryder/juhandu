@@ -2,7 +2,7 @@
 # Nothing runs from the repo. Run it again after changing the code; it only mirrors the app folder and records the commit in VERSION.
 # The data folder (data\live) is created on the first run, seeded once from the repo's data\live when that exists, and never overwritten afterwards.
 #   pwsh -NoProfile -File install\install.ps1
-#   pwsh -NoProfile -File $env:LOCALAPPDATA\Juhandu\start.ps1 [-Port 8792] [-PublicHost <name>] [-TypedActs]
+#   pwsh -NoProfile -File $env:LOCALAPPDATA\Juhandu\start.ps1 [-Port 8787] [-PublicHost <name>] [-TypedActs]
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $dest = Join-Path $env:LOCALAPPDATA 'Juhandu'
