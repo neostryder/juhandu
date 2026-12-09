@@ -14,11 +14,13 @@ pnpm run typecheck   # runs tsc --noEmit over src, test, web and scripts
 
 To run one file, use `node --test test/rules.test.ts`. Point `JUHANDU_DATA` at a scratch folder when you start a copy for testing, so it does not touch your own database.
 
+The scripts in `install/` copy one local layout into `%LOCALAPPDATA%\Juhandu`. `install/start.ps1` expects `~/.augur/laya.json` and is not the general way to run Juhandu.
+
 ## Where things are
 
 `src/main.ts` wires everything together and runs the main loop once a minute: poll due feeds, embed and judge new items, summarize, merge stories, answer pipe questions, propose rules, promote rules that have passed the meter, build the daily briefing when it is due, and deliver it. The video reader runs on its own loop.
 
-The rest of `src` is split by job: `sources` (fetching, parsing, discovery, feed logins), `ingest`, `import` (OPML), `rules`, `taste`, `proposals`, `pipeline`, `summarize`, `briefing`, `pipes`, `judges`, `models` (the model adapters and the egress gate), `video`, `notify`, `mcp`, `training`, `secrets`, `store` and `api`. The browser code is in `web`, and the tests are in `test`.
+The rest of `src` is split by job: `sources` (fetching, parsing, discovery, feed logins), `ingest`, `import` (OPML), `mail` (the newsletter door), `rules`, `taste`, `proposals`, `pipeline`, `summarize`, `briefing`, `pipes`, `judges`, `models` (the model adapters and the egress gate), `video`, `watch` (Trakt and TMDB), `notify`, `mcp`, `training`, `secrets`, `settings`, `store`, `util` and `api`. The browser code is in `web`, and the tests are in `test`.
 
 ## Code conventions
 
