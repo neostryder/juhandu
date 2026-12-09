@@ -1,3 +1,4 @@
+# Copies one local layout into %LOCALAPPDATA%\Juhandu. The general way to run Juhandu is `pnpm start` from a clone, as the README describes.
 # Installs the local Juhandu into %LOCALAPPDATA%\Juhandu: the app (src, web, package.json), start.ps1, and a data folder.
 # Nothing runs from the repo. Run it again after changing the code; it only mirrors the app folder and records the commit in VERSION.
 # The data folder (data\live) is created on the first run, seeded once from the repo's data\live when that exists, and never overwritten afterwards.

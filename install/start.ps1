@@ -1,3 +1,4 @@
+# Starts the copy that install.ps1 placed beside this script. This file assumes one local layout, and the README's `pnpm start` does not.
 # Starts the installed Juhandu with this machine's own wiring. install.ps1 copies this file next to the app folder.
 # Typed-decision servers come from ~/.augur/laya.json, each lane asks its own adapter, and the typed servers only shadow until they are calibrated.
 # Use -PublicHost behind a reverse proxy (the public name the proxy serves) and -TypedActs once the typed servers have earned a say.
