@@ -366,7 +366,7 @@ test("a sentence drafted from private items is embedded at the private tier, and
 });
 
 test("Cogitator's discovery file is looked for in its home, then on D:, then in the older per-user folder, and only Windows adds the last two", () => {
-  const win = { LOCALAPPDATA: "C:/Users/me/AppData/Local" };
+  const win = { LOCALAPPDATA: "C:/ProgramData" };
   const [onD, perUser] = discoveryCandidates(win);
   assert.match(onD ?? "", /^D:.Cogitator.data.discovery\.json$/);
   assert.match(perUser ?? "", /Cogitator.data.discovery\.json$/);
