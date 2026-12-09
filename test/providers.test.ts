@@ -22,7 +22,7 @@ const DISCOVERY: Discovery = {
   health: "http://cog.test/health",
   roles: [
     { name: "describe", chain: ["gemma-4-12b"] },
-    { name: "embed-gemma2", chain: ["embeddinggemma-2", "embeddinggemma-2@bilbo"] },
+    { name: "embed-gemma2", chain: ["embeddinggemma-2", "embeddinggemma-2@alpha"] },
   ],
   models: [{ id: "gemma-4-12b" }, { id: "embeddinggemma-2" }],
 };
@@ -226,7 +226,7 @@ const RETIRED_EMBED_ONLY: Discovery = { ...DISCOVERY, roles: [{ name: "describe"
 
 test("the embedding role is the one asked for, a retired embed role is not used, and a failover peer's name is not a different model", async () => {
   const calls: Call[] = [];
-  const wanted = cogitator(fakeHost(calls, { embedModelHeader: "embeddinggemma-2@bilbo" }), { roles: { embed: "embed-gemma2" } });
+  const wanted = cogitator(fakeHost(calls, { embedModelHeader: "embeddinggemma-2@alpha" }), { roles: { embed: "embed-gemma2" } });
   assert.equal(await wanted.embeddingModel(), "embeddinggemma-2");
   const served = await wanted.embed({ tier: "public", priority: "background", texts: ["a"] });
   assert.equal(served.model, "embeddinggemma-2", "the peer that answered is dropped from the model name");
