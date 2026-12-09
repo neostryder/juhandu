@@ -10,7 +10,7 @@ export interface SystemOneEndpoint extends EndpointInfo {
   baseUrl: string;
   model: string;
   apiKey?: string;
-  /** Augur's Jev gateway. When set, a request goes there first and reaches baseUrl directly only if the gateway cannot be reached or fails on its own. */
+  /** A Jev gateway. When set, a request goes there first and reaches baseUrl directly only if the gateway cannot be reached or fails on its own. */
   gateway?: { url: string; token: string };
 }
 

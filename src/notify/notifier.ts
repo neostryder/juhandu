@@ -107,7 +107,7 @@ async function sendCresset({ client, name, fields }: CressetAttempt): Promise<bo
   const { loadConfig, senderConfig, getToken, buildEvent, httpPost }: CressetClient = await import(pathToFileURL(client).href);
   const cfg = loadConfig();
   const entry = cfg.senders?.[name];
-  // Legacy "both" uses Cresset first with direct delivery as fallback.
+  // Legacy mode both tries the optional local relay client first and falls back to direct delivery.
   if (entry?.mode !== "both" && entry?.mode !== "cresset") return false;
   const sender = senderConfig(cfg, name);
   if (!sender.url?.trim()) return false;

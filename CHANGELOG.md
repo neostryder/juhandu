@@ -6,8 +6,6 @@ All notable changes to Juhandu are recorded here. The format follows [Keep a Cha
 
 ### Added
 
-- [Visible] [Compatibility] **Configured briefing channels try Cresset before the direct send.** When `CRESSET_CLIENT_PATH` points at a client kit and that channel's sender is `cresset` or `both`, Juhandu sends an item-count receipt and treats the briefing as delivered when Cresset accepts it. If Cresset does not accept it, the briefing goes out by email, Telegram, or Discord as before. Email that includes private feeds uses SMTP alone.
-
 - [Visible] [UI] **Rule links on the Filtered out screen.** Each rule named in an item's "Hidden by" line now links to the Rules screen, scrolls to that rule, and opens its editor. A rule that has since been deleted appears as plain text.
 - [Visible] [UI] **Wider rule preview.** The rule editor's preview now checks up to 1000 items from the last 30 days instead of the newest 200, using the editor's current scope and kind. Hide rules also show how many matches would be newly hidden.
 - [Visible] [UI] **Repeated vote reasons now produce suggested rules.** When 3 or more likes, or 3 or more dislikes, give the same reason, Juhandu drafts a filter rule from the items behind them, tests it against past votes and the newest items, and lists it in Suggested with the votes it is based on. Reasons are grouped by meaning, so differently worded reasons count together. Reasons from private feeds go to local models only.
@@ -57,7 +55,7 @@ All notable changes to Juhandu are recorded here. The format follows [Keep a Cha
 - [Visible] [UI] **Pulling down at the top of Reading on a phone refreshes it.** While the app is open it also checks for new items every minute and shows a "N new. Show them" pill, so the list stays put under the item being read.
 - [Visible] [UI] **The home-screen icon shows the unread count and has shortcuts.** On systems that support app badges, the installed icon carries the number of unread items. A long press on it opens Briefing, Reading, Filtered out, or Add a feed.
 - [Visible] [UI] **Juhandu appears in the phone's share sheet.** Sharing a link to it opens Add a feed with the address already filled in.
-- [Visible] [Compatibility] **The `jev` judge can send its requests through an Augur Jev gateway.** With `JUHANDU_JEV_GATEWAY_URL` and `JUHANDU_JEV_GATEWAY_TOKEN` (or `JUHANDU_JEV_GATEWAY_TOKEN_FILE`) set, every Jev request goes to the gateway first, and private items are marked sensitive so the gateway keeps them off hosted Jev. A request goes straight to hosted Jev only when the gateway cannot be reached or fails on its own and a direct key is set, and never after the gateway refuses it. The gateway alone is enough to turn on the `jev` judge.
+- [Visible] [Compatibility] **The `jev` judge can send its requests through a Jev gateway.** With `JUHANDU_JEV_GATEWAY_URL` and `JUHANDU_JEV_GATEWAY_TOKEN` (or `JUHANDU_JEV_GATEWAY_TOKEN_FILE`) set, every Jev request goes to the gateway first, and private items are marked sensitive so the gateway keeps them off hosted Jev. A request goes straight to hosted Jev only when the gateway cannot be reached or fails on its own and a direct key is set, and never after the gateway refuses it. The gateway alone is enough to turn on the `jev` judge.
 - [Visible] [Backup] **A nightly copy of the database can go to an S3-compatible bucket such as Cloudflare R2.** `scripts/backup-to-r2.sh` runs on the Docker host, takes a consistent copy while Juhandu keeps running, and can download the newest backup for a restore.
 
 ### Changed
@@ -71,7 +69,7 @@ All notable changes to Juhandu are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
-- [Visible] [Compatibility] **Embeddings answered by another machine in a Cogitator role's chain are accepted.** Cogitator can name the serving model with its machine attached, such as `embeddinggemma-2@bilbo`, and Juhandu used to read that as a different model and discard the vectors. It now ignores the machine name.
+- [Visible] [Compatibility] **Embeddings answered by another machine in a Cogitator role's chain are accepted.** Cogitator can name the serving model with its machine attached, such as `embeddinggemma-2@alpha`, and Juhandu used to read that as a different model and discard the vectors. It now ignores the machine name.
 - [Visible] [Compatibility] **A single private or restricted YouTube video no longer pauses Gemini for an hour.** When Google answers a video request with a 403, Juhandu checks the key with a plain request that names no video, and pauses Gemini only if that request is refused too; otherwise only that video is marked as one Gemini cannot read, and the next video goes to Gemini as usual. A 401 or an invalid-key 400 still pauses Gemini at once.
 - [Visible] [Compatibility] **Screens loaded on demand now carry the version in their address.** Before this, an upgrade could leave a cache serving the old copy of a screen.
 - [Visible] [Compatibility] **The home-screen manifest is now requested with the sign-in cookie.** Behind an access proxy, the phone now finds the app's name and icon instead of a login page.

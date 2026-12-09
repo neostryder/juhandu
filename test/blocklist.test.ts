@@ -36,7 +36,7 @@ test("a domain list reads hosts-file lines, adblock rules, wildcards and URLs, a
       "plain.example",
       "@@||allowed.example^",
       "localhost",
-      "192.168.0.1",
+      "192.0.2.1",
       "not a domain",
     ].join("\n"),
   );

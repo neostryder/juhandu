@@ -92,8 +92,8 @@ test("a digest leaves out private feeds and renders hostile text safely", async 
   store.close();
 });
 
-test("Cresset acknowledgments complete briefing delivery and failures fall back without spooling", { timeout: 20_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), "juhandu-cresset-"));
+test("an optional relay client acknowledgment completes briefing delivery and failures fall back without spooling", { timeout: 20_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "juhandu-relay-"));
   const { store, briefing, briefer, secrets } = await fixture();
   try {
     const client = join(dir, "stub.mjs");
@@ -134,7 +134,7 @@ export function sendEvent() {
       mailer: async (_server, mail) => void mails.push(mail), cressetClient: client,
     });
     await notifier.update("email", { enabled: true, host: "smtp.example.com", from: "from@example.com", to: ["to@example.com"] });
-    const url = "https://cresset.example.test";
+    const url = "https://relay.example.test";
     const settings = (overrides: Record<string, unknown>) =>
       writeFile(join(dir, "settings.json"), JSON.stringify({ mode: "cresset", url, hasToken: true, ...overrides }));
     const attempts = async () => (await readFile(join(dir, "attempts"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
