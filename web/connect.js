@@ -453,7 +453,7 @@ class VzConnect extends HTMLElement {
 
   cogitatorCard() {
     const c = this.settings.cogitator;
-    const url = this.textField("Address (only if Cogitator runs on another computer)", c.url, { type: "url", placeholder: "http://192.168.1.10:7860", inputMode: "url" });
+    const url = this.textField("Address (only if Cogitator runs on another computer)", c.url, { type: "url", placeholder: "http://cogitator.example.com:8080", inputMode: "url" });
     const interactive = this.keyField("Key for work you wait on", c.interactiveKey);
     const background = this.keyField("Key for background work", c.backgroundKey);
     const note = this.note("cogitator");
