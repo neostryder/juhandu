@@ -1,12 +1,12 @@
 # Changelog
 
-All notable changes to Juhandu are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable changes to Juhandu are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each new entry opens with `[Visible]` or `[Internal]`, and may add a category tag such as `[UI]`, `[Security]`, or `[Compatibility]`.
 
 ## [Unreleased]
 
 ### Added
 
-- Configured briefing channels send a tier 4 item-count receipt to Cresset first and use direct delivery only if Cresset does not acknowledge it. Mode `both` behaves like `cresset`. Private-feed email uses SMTP alone.
+- [Visible] [Compatibility] **Configured briefing channels try Cresset before the direct send.** When `CRESSET_CLIENT_PATH` points at a client kit and that channel's sender is `cresset` or `both`, Juhandu sends an item-count receipt and treats the briefing as delivered when Cresset accepts it. If Cresset does not accept it, the briefing goes out by email, Telegram, or Discord as before. Email that includes private feeds uses SMTP alone.
 
 - [Visible] [UI] **Rule links on the Filtered out screen.** Each rule named in an item's "Hidden by" line now links to the Rules screen, scrolls to that rule, and opens its editor. A rule that has since been deleted appears as plain text.
 - [Visible] [UI] **Wider rule preview.** The rule editor's preview now checks up to 1000 items from the last 30 days instead of the newest 200, using the editor's current scope and kind. Hide rules also show how many matches would be newly hidden.
