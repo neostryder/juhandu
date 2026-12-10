@@ -167,7 +167,7 @@ From the project folder, run `pwsh -NoProfile -File install/install.ps1` to inst
 
 The upgrade keeps the previous launcher's typed-server list or reference to its server file, its lane template, and its embedding address, model, and tag where available. To override the typed settings, set `JUHANDU_TYPED_CONFIG` to a JSON file with a `servers` array of objects with `url` fields, or use comma-separated `JUHANDU_TYPED_URLS` with the config setting unset. Set `JUHANDU_TYPED_LANE_MODEL` to the lane template or `JUHANDU_TYPED_MODEL` to use one model for all lanes. For typed answers to count, include `typed` in `JUHANDU_JUDGE` and pass `-TypedActs` or set `JUHANDU_TYPED_ACTS=1`.
 
-Existing Connect settings stay in the database. A saved embedding endpoint takes priority over the migrated default. For the same address and model, the previous tag is kept so its vectors still match. Set `JUHANDU_EMBED_URL`, `JUHANDU_EMBED_MODEL`, and `JUHANDU_EMBED_TAG` to set them on the server. When a launcher was already replaced before the migration ran, use the settings above and pass `-Port 8792` if that was the installed port.
+Existing Connect settings stay in the database. A saved embedding endpoint takes priority over the migrated default. For the same address and model, the previous tag is kept so its vectors still match. Set `JUHANDU_EMBED_URL`, `JUHANDU_EMBED_MODEL`, and `JUHANDU_EMBED_TAG` to set them on the server. If the previous launcher was replaced before the migration ran, use the settings above and pass the previous port with `-Port`.
 
 ## Running in Docker
 
