@@ -55,6 +55,7 @@ const DEFAULT_RETRY_MS = 5_000;
 /** Cogitator's hint for a preempted request is its own Retry-After; without one a person's request usually finishes within this long. */
 const DEFAULT_PREEMPTED_RETRY_MS = 20_000;
 const DEFAULT_PREEMPTED_WAIT_MS = 120_000;
+const DEFAULT_URL_PORTS = new Map([["http:", "80"], ["https:", "443"], ["ws:", "80"], ["wss:", "443"], ["ftp:", "21"]]);
 
 function retryAfterMs(response: Response, fallback = DEFAULT_RETRY_MS): number {
   const seconds = Number(response.headers.get("retry-after"));
@@ -70,18 +71,37 @@ async function errorCode(response: Response): Promise<string> {
   }
 }
 
-/** A gateway describes itself as 127.0.0.1, which is right on its own machine and wrong from any other; a client that reached it elsewhere keeps the address it used. */
-function reachableBase(doc: Discovery, gatewayUrl: string): Discovery {
+/** A gateway may advertise local OpenAI and health addresses. A remote client uses the hostname it reached for both. */
+function reachableDiscovery(doc: Discovery, gatewayUrl: string): Discovery {
   if (doc.schema !== 1 || typeof doc.openai_base !== "string") return doc;
   try {
-    const advertised = new URL(doc.openai_base);
     const reached = new URL(gatewayUrl);
-    const loopback = (host: string) => host === "127.0.0.1" || host === "localhost" || host === "[::1]";
-    if (loopback(advertised.hostname) && !loopback(reached.hostname)) {
-      return { ...doc, openai_base: `${reached.origin}${advertised.pathname}${advertised.search}` };
+    const loopback = (host: string) => /^127(?:\.\d{1,3}){3}$/.test(host) || host === "localhost" || host === "0.0.0.0" || host === "[::1]" || host === "[::]";
+    if (loopback(reached.hostname)) return doc;
+
+    const port = (url: URL) => url.port || DEFAULT_URL_PORTS.get(url.protocol);
+    const rewrite = (address: string): string => {
+      const advertised = new URL(address);
+      if (!loopback(advertised.hostname)) return address;
+
+      const sameListener = port(advertised) === port(reached);
+      const listener = sameListener ? reached : advertised;
+      const authority = listener.port ? `${reached.hostname}:${listener.port}` : reached.hostname;
+      const prefix = sameListener ? reached.pathname.replace(/\/+$/, "") : "";
+      const path = prefix && advertised.pathname !== prefix && !advertised.pathname.startsWith(`${prefix}/`)
+        ? `${prefix}/${advertised.pathname.replace(/^\/+/, "")}`
+        : advertised.pathname;
+      return `${listener.protocol}//${authority}${path}${advertised.search}`;
+    };
+
+    const openai_base = rewrite(doc.openai_base);
+    if (typeof doc.health === "string") {
+      const health = rewrite(doc.health);
+      if (health !== doc.health) return { ...doc, openai_base, health };
     }
+    if (openai_base !== doc.openai_base) return { ...doc, openai_base };
   } catch {
-    // A base that does not parse is left for the request to fail on, with its own message.
+    // An address that does not parse is left for the request to fail on, with its own message.
   }
   return doc;
 }
@@ -120,7 +140,7 @@ export class CogitatorProvider implements ModelProvider {
     if (!doc && this.options.gatewayUrl) {
       try {
         const response = await this.fetchImpl(joinUrl(this.options.gatewayUrl, "/v1/cogitator/discovery"), { headers: authHeaders(await this.options.interactiveKey.get()), signal: AbortSignal.timeout(3_000) });
-        if (response.ok) doc = reachableBase((await response.json()) as Discovery, this.options.gatewayUrl);
+        if (response.ok) doc = reachableDiscovery((await response.json()) as Discovery, this.options.gatewayUrl);
       } catch {
         doc = null;
       }
@@ -165,7 +185,9 @@ export class CogitatorProvider implements ModelProvider {
     for (;;) {
       let response: Response;
       try {
-        response = await this.fetchImpl(joinUrl(doc.openai_base, path), {
+        const url = new URL(doc.openai_base);
+        url.pathname = joinUrl(url.pathname, path);
+        response = await this.fetchImpl(url.href, {
           method: "POST",
           headers: authHeaders(await this.key(priority)),
           body: JSON.stringify(body),

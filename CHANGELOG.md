@@ -14,6 +14,10 @@ All notable changes to Juhandu are recorded here. The format follows [Keep a Cha
 - [Visible] [UI] **Rules can now reset what Juhandu learned about one topic.** A new collapsed section lists topics, and each row shows up to three item titles with the topic's liked and disliked counts. Reset asks for confirmation inline and clears only the votes in that topic, so rules and votes outside it stay as they are, and taste scores are recalculated right away. The newest reset can be undone for 7 days, except for items voted on again since. Topics with more than 500 votes have Reset disabled. Scripts get the same through `GET /api/taste/topics` and `POST /api/taste/reset`, with undo at `POST /api/taste/reset/<id>/undo`.
 - [Visible] [UI] **Newsletters can arrive beside feeds through the mail door.** A mail filter or other program posts each message as JSON to `POST /inbound/mail` with a `jhm_` bearer token that you make, replace, or remove under Newsletter mail on the Connect screen, which also shows the last message time and today's count. Each newsletter becomes one source in the Newsletters folder at the private tier, and each issue becomes one item. A message already held answers 200 `{"inserted":false}`, so senders can retry safely. Bodies are capped at 2 MB and senders at 120 messages a minute.
 
+### Fixed
+
+- [Visible] [Compatibility] **The status screen now checks a Cogitator gateway on another machine instead of the Juhandu machine itself.** If the gateway advertised a local address such as localhost, a 127.x.x.x address, 0.0.0.0, or ::1, model requests reached the right host, but the health check probed that local address on the Juhandu machine. Health checks now go to the host Juhandu reached, with any different port the gateway advertises and any path prefix on the address Juhandu used, such as /cogitator. Gateways with non-local addresses and gateways on the Juhandu machine work as before.
+
 ## [0.5.0] - 2026-10-22
 
 ### Changed

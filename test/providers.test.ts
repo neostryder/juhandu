@@ -34,7 +34,8 @@ interface Call {
 }
 
 interface FakeOptions {
-  discovery?: Discovery;
+  discovery?: Omit<Discovery, "health"> & { health?: string };
+  discoveryPath?: string;
   /** Answers handed out in order for the next calls to a model route; a Response is returned as is. */
   script?: (Response | "ok")[];
   embedModelHeader?: string;
@@ -48,7 +49,8 @@ function fakeHost(calls: Call[], options: FakeOptions = {}, cogitator = true): F
   return async (url, init) => {
     const path = new URL(url).pathname;
     const headers = (init?.headers ?? {}) as Record<string, string>;
-    if (path === "/v1/cogitator/discovery") return new Response(JSON.stringify(options.discovery ?? DISCOVERY), { status: 200 });
+    if (path === (options.discoveryPath ?? "/v1/cogitator/discovery")) return new Response(JSON.stringify(options.discovery ?? DISCOVERY), { status: 200 });
+    if (init?.method !== "POST" && path.endsWith("/health")) return new Response(null, { status: 200 });
     const body = JSON.parse(String(init?.body)) as Record<string, any>;
     calls.push({ path, auth: headers["authorization"] ?? "", body });
     const next = script.shift();
@@ -83,10 +85,10 @@ test("a gateway that advertises its loopback address is called at the address th
   const provider = cogitator(async (url, init) => {
     hosts.push(new URL(url).origin);
     return inner(url, init);
-  }, { gatewayUrl: "http://192.168.2.100:8470" });
+  }, { gatewayUrl: "http://192.0.2.10:8470" });
   const result = await provider.embed({ tier: "public", priority: "background", texts: ["a"] });
   assert.equal(result.vectors.length, 1);
-  assert.deepEqual([...new Set(hosts)], ["http://192.168.2.100:8470"]);
+  assert.deepEqual([...new Set(hosts)], ["http://192.0.2.10:8470"]);
   const local = cogitator(async (url, init) => {
     hosts.push(new URL(url).origin);
     return inner(url, init);
@@ -94,6 +96,108 @@ test("a gateway that advertises its loopback address is called at the address th
   hosts.length = 0;
   await local.embed({ tier: "public", priority: "background", texts: ["a"] });
   assert.deepEqual([...new Set(hosts)], ["http://127.0.0.1:8470"]);
+});
+
+const REMOTE_GATEWAY = "http://gateway.example.com:8470";
+
+test("a gateway without a discovery health field is called at the address the client reached it on", async () => {
+  const urls: string[] = [];
+  const { schema, roles, models } = DISCOVERY;
+  const inner = fakeHost([], { discovery: { schema, roles, models, openai_base: "http://localhost:8470/v1" } });
+  const provider = cogitator(async (url, init) => {
+    urls.push(url);
+    return inner(url, init);
+  }, { gatewayUrl: REMOTE_GATEWAY });
+  const result = await provider.embed({ tier: "public", priority: "background", texts: ["a"] });
+  assert.equal(result.vectors.length, 1);
+  assert.deepEqual(urls, [
+    "http://gateway.example.com:8470/v1/cogitator/discovery",
+    "http://gateway.example.com:8470/v1/embeddings",
+  ]);
+});
+
+const healthCases: { name: string; gatewayUrl: string; openai_base?: string; health: string; expected: string }[] = [
+  ...["127.0.0.1", "127.0.0.2", "localhost", "0.0.0.0", "[::1]", "[::]"].map((host) => ({
+    name: `rewrites a health URL advertised on ${host}`,
+    gatewayUrl: REMOTE_GATEWAY,
+    health: `http://${host}:8470/health?probe=1`,
+    expected: `${REMOTE_GATEWAY}/health?probe=1`,
+  })),
+  {
+    name: "keeps the advertised scheme and port for a different listener",
+    gatewayUrl: "https://gateway.example.com:8470/proxy",
+    health: "http://localhost:8471/health?probe=1",
+    expected: "http://gateway.example.com:8471/health?probe=1",
+  },
+  {
+    name: "keeps the default advertised port for a different listener",
+    gatewayUrl: "https://gateway.example.com/proxy",
+    health: "http://localhost/health",
+    expected: "http://gateway.example.com/health",
+  },
+  {
+    name: "adds the reached path prefix and scheme on the same listener",
+    gatewayUrl: "https://gateway.example.com:80/proxy/",
+    health: "http://localhost/health?probe=1",
+    expected: "https://gateway.example.com:80/proxy/health?probe=1",
+  },
+  {
+    name: "preserves a non-loopback health URL",
+    gatewayUrl: REMOTE_GATEWAY,
+    health: "https://health.example.com:8470/health?probe=1",
+    expected: "https://health.example.com:8470/health?probe=1",
+  },
+  {
+    name: "preserves the health URL when reached on loopback",
+    gatewayUrl: "http://127.0.0.2:8470/proxy",
+    health: "http://localhost:8470/health",
+    expected: "http://localhost:8470/health",
+  },
+  {
+    name: "leaves discovery addresses alone if one fails to parse",
+    gatewayUrl: REMOTE_GATEWAY,
+    openai_base: "invalid URL",
+    health: "http://localhost:8470/health",
+    expected: "http://localhost:8470/health",
+  },
+];
+
+for (const { name, gatewayUrl, openai_base = DISCOVERY.openai_base, health, expected } of healthCases) {
+  test(`Cogitator ${name}`, async () => {
+    const urls: string[] = [];
+    const discoveryUrl = `${gatewayUrl.replace(/\/$/, "")}/v1/cogitator/discovery`;
+    const inner = fakeHost([], { discovery: { ...DISCOVERY, openai_base, health }, discoveryPath: new URL(discoveryUrl).pathname });
+    const provider = cogitator(async (url, init) => {
+      urls.push(url);
+      return inner(url, init);
+    }, { gatewayUrl });
+    assert.equal((await provider.status()).ok, true);
+    assert.deepEqual(urls, [discoveryUrl, expected]);
+  });
+}
+
+test("Cogitator applies the reached prefix once to both cached discovery addresses", async () => {
+  const urls: string[] = [];
+  const inner = fakeHost([], {
+    discoveryPath: "/proxy/v1/cogitator/discovery",
+    discovery: {
+      ...DISCOVERY,
+      openai_base: "http://127.0.0.1/v1?route=primary",
+      health: "http://localhost/proxy/health?probe=1",
+    },
+  });
+  const provider = cogitator(async (url, init) => {
+    urls.push(url);
+    return inner(url, init);
+  }, { gatewayUrl: "https://gateway.example.com:80/proxy/" });
+  assert.equal((await provider.status()).ok, true);
+  const result = await provider.embed({ tier: "public", priority: "background", texts: ["a"] });
+  assert.equal(result.vectors.length, 1);
+  assert.deepEqual(urls, [
+    "https://gateway.example.com:80/proxy/v1/cogitator/discovery",
+    "https://gateway.example.com:80/proxy/health?probe=1",
+    "https://gateway.example.com:80/proxy/v1/embeddings?route=primary",
+  ]);
 });
 
 test("the Cogitator adapter asks for a role by job name and picks the key class by priority", async () => {
