@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -71,6 +72,17 @@ function fakeFetch(calls: Call[], answer: (call: Call) => Response = () => Respo
   }) as typeof fetch;
 }
 
+function captureOutput(t: TestContext): string[] {
+  const output: string[] = [];
+  const capture = (chunk: string | Uint8Array) => {
+    output.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString());
+    return true;
+  };
+  t.mock.method(process.stdout, "write", capture);
+  t.mock.method(process.stderr, "write", capture);
+  return output;
+}
+
 test("a digest leaves out private feeds and renders hostile text safely", async () => {
   const { store, briefing } = await fixture();
   const tiers = store.itemTiers(briefing.sections.flatMap((s) => s.entries.flatMap((e) => e.links.map((l) => l.id))));
@@ -92,11 +104,38 @@ test("a digest leaves out private feeds and renders hostile text safely", async 
   store.close();
 });
 
-test("an optional relay client acknowledgment completes briefing delivery and failures fall back without spooling", { timeout: 20_000 }, async () => {
+test("a daily briefing reaches all enabled channels quietly without a relay setting", async (t) => {
+  const env = { ...process.env };
+  delete env["CRESSET_CLIENT_PATH"];
+  t.mock.property(process, "env", env);
+
+  const output = captureOutput(t);
+
+  const { store, briefer, secrets } = await fixture();
+  t.after(() => store.close());
+  const mails: Mail[] = [];
+  const calls: Call[] = [];
+  const notifier = new Notifier({
+    store, secrets, getBriefing: (id) => briefer.get(id) ?? undefined, clock: () => NOW, pauseMs: 0,
+    mailer: async (_server, mail) => void mails.push(mail), fetchImpl: fakeFetch(calls),
+  });
+  await notifier.update("email", { enabled: true, host: "smtp.example.com", from: "from@example.com", to: ["to@example.com"] });
+  await notifier.update("telegram", { enabled: true, chatId: "-100123" }, TOKEN);
+  await notifier.update("discord", { enabled: true }, WEBHOOK);
+
+  assert.deepEqual(await notifier.deliverDue(), { sent: 3, failed: 0 });
+  assert.equal(mails.length, 1);
+  assert.deepEqual(calls.map((call) => call.url), [`https://api.telegram.org/bot${TOKEN}/sendMessage`, WEBHOOK]);
+  assert.doesNotMatch(output.join(""), /cresset/i);
+});
+
+test("an optional relay client acknowledgment completes briefing delivery and failures fall back without spooling", { timeout: 20_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "juhandu-relay-"));
   const { store, briefing, briefer, secrets } = await fixture();
   try {
+    const output = captureOutput(t);
     const client = join(dir, "stub.mjs");
+    t.mock.property(process, "env", { ...process.env, CRESSET_CLIENT_PATH: client });
     await writeFile(client, String.raw`
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const name = "juhandu-email";
@@ -116,7 +155,11 @@ export async function httpPost(url, path, token, event, timeout) {
     throw new Error("unexpected request");
   }
   appendFileSync(new URL("attempts", import.meta.url), JSON.stringify(event) + "\n");
-  if (settings.outcome === "offline") throw new Error("offline");
+  if (settings.outcome === "offline") {
+    console.log("Relay client diagnostic");
+    console.error("Relay client diagnostic");
+    throw new Error("offline");
+  }
   if (settings.outcome === "hang") {
     await new Promise((resolve) => setTimeout(resolve, 11_000));
     writeFileSync(new URL("late", import.meta.url), "");
@@ -131,7 +174,7 @@ export function sendEvent() {
     const mails: Mail[] = [];
     const notifier = new Notifier({
       store, secrets, getBriefing: (id) => briefer.get(id) ?? undefined, clock: () => NOW,
-      mailer: async (_server, mail) => void mails.push(mail), cressetClient: client,
+      mailer: async (_server, mail) => void mails.push(mail),
     });
     await notifier.update("email", { enabled: true, host: "smtp.example.com", from: "from@example.com", to: ["to@example.com"] });
     const url = "https://relay.example.test";
@@ -181,6 +224,7 @@ export function sendEvent() {
     assert.equal((await attempts()).length, 5);
     await new Promise((resolve) => setTimeout(resolve, 1_200));
     assert.deepEqual((await readdir(dir)).sort(), ["attempts", "settings.json", "stub.mjs"]);
+    assert.doesNotMatch(output.join(""), /Relay client diagnostic/);
   } finally {
     store.close();
     await rm(dir, { recursive: true, force: true });
