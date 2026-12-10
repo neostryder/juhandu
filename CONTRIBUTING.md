@@ -14,7 +14,7 @@ pnpm run typecheck   # runs tsc --noEmit over src, test, web and scripts
 
 To run one file, use `node --test test/rules.test.ts`. Point `JUHANDU_DATA` at a scratch folder when you start a copy for testing, so it does not touch your own database.
 
-The scripts in `install/` copy one local layout into `%LOCALAPPDATA%\Juhandu`. `install/start.ps1` expects `~/.augur/laya.json` and is not the general way to run Juhandu.
+The scripts in `install/` copy and start a Windows installation under `%LOCALAPPDATA%/Juhandu`. The [setup guide](docs/SETUP.md#installing-on-windows) covers optional launcher settings and upgrades.
 
 ## Where things are
 

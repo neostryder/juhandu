@@ -16,6 +16,16 @@ All notable changes to Juhandu are recorded here. The format follows [Keep a Cha
 
 - [Internal] **Briefing delivery keeps background client diagnostics out of the server log.** The setup guide covers direct delivery by email, Telegram, and Discord.
 
+- [Visible] [Compatibility] **Windows upgrades preserve launcher settings.** Reinstalling captures the previous default port, typed-server list or server-file reference, lane model, and embedding address, model, and tag. Fresh installs use 8787. Pass `-Port` to override the port. Set `JUHANDU_TYPED_CONFIG` or `JUHANDU_TYPED_URLS` and `JUHANDU_TYPED_LANE_MODEL` to replace the typed defaults, and include `typed` in `JUHANDU_JUDGE` with `-TypedActs` or `JUHANDU_TYPED_ACTS=1` to use its answers. Saved embedding settings take priority over migrated defaults. Set `JUHANDU_EMBED_URL`, `JUHANDU_EMBED_MODEL`, and `JUHANDU_EMBED_TAG` to override them.
+- [Visible] **Briefing delivery reports a notice acknowledgment separately from a direct send.**
+
+### Fixed
+
+- [Visible] [Security] **SMTP authentication errors omit credentials and reply text.** The error names the failed step and gives the SMTP status code.
+- [Visible] [Security] **The web server serves only shipped assets.** Docker excludes local environment files and configuration overrides from its build context.
+- [Visible] **Automatic delivery finds the newest daily briefing even when newer manual briefings exist.**
+- [Visible] **Backup restore checks the database before creating the destination.** Restore requires Node 26 or newer and a filesystem with hard links. An existing file is refused.
+
 ## [0.5.0] - 2026-10-22
 
 ### Changed

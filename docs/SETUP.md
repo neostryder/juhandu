@@ -1,6 +1,6 @@
 # Setting up Juhandu
 
-Every setting is optional. A fresh clone started with `pnpm start` listens on http://127.0.0.1:8787 and keeps its data in the project's `data` folder by default. The Connect screen configures models, video reading, and briefing delivery while Juhandu runs. Model and video settings can also come from environment variables.
+Every setting is optional. A fresh clone started with `node src/main.ts` listens on http://127.0.0.1:8787 and keeps its data in the project's `data` folder by default. The Connect screen configures models, video reading, and briefing delivery while Juhandu runs. Model and video settings can also come from environment variables.
 
 ## Connecting models
 
@@ -62,7 +62,7 @@ Every feed is public or private. Public items may go to any endpoint. Private it
 
 ## Briefing delivery
 
-On the Connect screen, **Daily briefing delivery** configures email, Telegram, and Discord. Each channel starts off. **Save** applies the channel settings, **Send a test** sends a sample using the saved settings even while the channel is off, and **Send the latest briefing now** sends the newest stored briefing to enabled channels with complete settings.
+On the Connect screen, **Daily briefing delivery** configures email, Telegram, and Discord. Each channel starts off. **Save** applies the channel settings, **Send a test** sends a sample directly using the saved settings even while the channel is off, and **Send the latest briefing now** attempts delivery of the newest stored briefing for enabled channels with complete settings.
 
 - Email uses an SMTP server, a From address, and up to five To addresses. The default is STARTTLS on port 587. The other security options are TLS and unencrypted SMTP. A login name and password are needed if the server requires authentication. Juhandu accepts an unencrypted connection with a password only for a loopback host. The secret store name for the password is `notify.email.password`.
 - Telegram uses a bot token and a chat ID. The ID can be a number, including a negative number, or an `@channelname`. The bot needs permission to post in the destination chat. **Deliver quietly** sends the message without sound. The secret store name for the token is `notify.telegram.token`.
@@ -161,6 +161,14 @@ The MCP endpoint at `/mcp` is stricter about proxies. Without an access token, i
 
 A proxy or CDN in front of Juhandu may cache its files, and an upgrade still reaches the browser on the first load. The page is sent with `Cache-Control: no-cache`, so it is checked with the server every time, and every script and stylesheet address in it ends in `?v=` and a fingerprint of the app's files. A new release changes the fingerprint, so the browser asks for new addresses and nothing old is served from any cache. Files fetched under the current fingerprint may be kept for a year. A cache in front of Juhandu has to include the query string in its cache key, which Cloudflare's default Standard caching level does.
 
+## Installing on Windows
+
+From the project folder, run `pwsh -NoProfile -File install/install.ps1` to install under `%LOCALAPPDATA%/Juhandu`. Run `pwsh -NoProfile -File "$env:LOCALAPPDATA/Juhandu/start.ps1"` to start it. New installs use port 8787. On upgrade, the installer records the previous launcher's default port in `data/live/launch-settings.json` before replacing it. Pass `-Port` to override the port for that invocation.
+
+The upgrade keeps the previous launcher's typed-server list or reference to its server file, its lane template, and its embedding address, model, and tag where available. To override the typed settings, set `JUHANDU_TYPED_CONFIG` to a JSON file with a `servers` array of objects with `url` fields, or use comma-separated `JUHANDU_TYPED_URLS` with the config setting unset. Set `JUHANDU_TYPED_LANE_MODEL` to the lane template or `JUHANDU_TYPED_MODEL` to use one model for all lanes. For typed answers to count, include `typed` in `JUHANDU_JUDGE` and pass `-TypedActs` or set `JUHANDU_TYPED_ACTS=1`.
+
+Existing Connect settings stay in the database. A saved embedding endpoint takes priority over the migrated default. For the same address and model, the previous tag is kept so its vectors still match. Set `JUHANDU_EMBED_URL`, `JUHANDU_EMBED_MODEL`, and `JUHANDU_EMBED_TAG` to set them on the server. When a launcher was already replaced before the migration ran, use the settings above and pass `-Port 8792` if that was the installed port.
+
 ## Running in Docker
 
 The repository has a `Dockerfile` and a `compose.yaml`. From the project folder, this builds the image and starts Juhandu in the background on http://127.0.0.1:8787:
@@ -237,13 +245,13 @@ Settings come from the environment, a `backup.env` file next to `compose.yaml`, 
 
 On R2, use a private bucket and an Object Read and Write token limited to it. The script never deletes anything, so add a lifecycle rule that deletes objects after 30 days.
 
-With no argument or `backup`, the script backs up now. `latest` prints the newest key. `restore OUT` downloads the newest backup to the file `OUT` and checks it: An encrypted backup restores only with the passphrase it was made with, and a wrong one stops the restore with an error before any usable copy is written. Older `.sqlite.gz` backups from before encryption still restore, and `restore` always takes the newest backup, whichever kind it is.
+With no argument or `backup`, the script backs up now. `latest` prints the newest key. `restore OUT` requires Node 26 or newer on the host and a destination filesystem that supports hard links. It downloads the newest backup, decompresses it to a temporary file, checks SQLite integrity, and creates `OUT` only if the check succeeds and the destination is free. An encrypted backup requires its original passphrase. Older `.sqlite.gz` backups still restore.
 
 ```
-scripts/backup-to-r2.sh restore juhandu.sqlite
+scripts/backup-to-r2.sh restore juhandu-restored.sqlite
 ```
 
-A restore never touches the live database. To put the copy in use, stop the container, replace `/data/juhandu.sqlite` in the data volume with it, and start the container again.
+Choose a new file for `OUT`. To put the copy in use, stop the container, replace `/data/juhandu.sqlite` in the data volume with it, and start the container again.
 
 For a backup every night at 03:40, add this line with `crontab -e`, with your own path to the project folder. On macOS, a launchd job does the same.
 
@@ -292,7 +300,7 @@ Judges:
 | `JUHANDU_TYPED_URLS` | none | Comma-separated base URLs of typed-decision servers. |
 | `JUHANDU_TYPED_MODEL` | `default` | The model name sent to the typed-decision servers. |
 | `JUHANDU_TYPED_LANE_MODEL` | none | A template such as `adapter-{lane}` that names a model for each kind of decision. Ignored when `JUHANDU_TYPED_MODEL` is set. |
-| `JUHANDU_TYPED_ACTS` | off | Set to `1` to let a typed server's answers count; otherwise it only shadows. |
+| `JUHANDU_TYPED_ACTS` | off | Set to `1` and include `typed` in `JUHANDU_JUDGE` to let its answers count. |
 | `JUHANDU_JEV_URL` | `https://api.typesafe.ai` | The Jev service. |
 | `JUHANDU_JEV_MODEL` | `jev-preview` | The Jev model. |
 | `JUHANDU_JEV_KEY` | none | The Jev key for direct requests. `TYPESAFE_API_KEY` and `JEV_API_KEY` are read too. |
