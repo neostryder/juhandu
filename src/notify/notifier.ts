@@ -85,6 +85,12 @@ export interface ChannelStatus {
   last: { briefingId: number; status: Delivery["status"]; at: string; error: string } | null;
 }
 
+interface DeliveryResult {
+  channel: ChannelId;
+  result: Delivery["status"] | "skipped";
+  detail: string;
+}
+
 interface RelayConfig {
   senders?: Record<string, Record<string, unknown>>;
 }
@@ -271,7 +277,8 @@ export class Notifier {
         if (!secretSet) missing.push("the bot token");
         if (!config.discord.userId) missing.push("your Discord user id");
       } else if (!secretSet) missing.push("the webhook address");
-      const d = last.get(id);
+      const previous = last.get(id);
+      const d = previous?.status === "acknowledged" && !this.relayClientPath ? undefined : previous;
       out.push({
         id,
         label: id === "email" ? "Email" : id === "telegram" ? "Telegram" : "Discord",
@@ -397,14 +404,14 @@ export class Notifier {
   }
 
   /**
-   * Sends one briefing to the channels that are on and complete. Without force, a channel that already has it (or is waiting out a retry) is skipped.
+   * Processes one briefing for the channels that are on and complete. Completed attempts and pending retries are skipped unless forced.
    * Returns what happened per channel.
    */
-  async deliverBriefing(briefingId: number, options: { force?: boolean; only?: ChannelId[] } = {}): Promise<{ channel: ChannelId; result: "sent" | "retry" | "failed" | "skipped"; detail: string }[]> {
+  async deliverBriefing(briefingId: number, options: { force?: boolean; only?: ChannelId[] } = {}): Promise<DeliveryResult[]> {
     const briefing = this.getBriefing(briefingId);
     if (!briefing) throw new NotifyError("No such briefing");
     const now = this.clock();
-    const results: { channel: ChannelId; result: "sent" | "retry" | "failed" | "skipped"; detail: string }[] = [];
+    const results: DeliveryResult[] = [];
     for (const status of await this.status()) {
       if (options.only && !options.only.includes(status.id)) continue;
       if (!status.ready) {
@@ -413,7 +420,7 @@ export class Notifier {
       }
       const existing = this.store.getDelivery(briefingId, status.id);
       if (!options.force && existing) {
-        if (existing.status === "sent" || existing.status === "failed") {
+        if (existing.status !== "retry") {
           results.push({ channel: status.id, result: "skipped", detail: "Already handled" });
           continue;
         }
@@ -430,9 +437,11 @@ export class Notifier {
         continue;
       }
       try {
-        if (!(await this.tryRelay(status.id, digest))) await this.transmit(status.id, digest);
-        this.store.saveDelivery({ briefingId, channel: status.id, status: "sent", attempts, lastError: "", nextAttemptAt: null, deliveredAt: this.clock().toISOString() }, now);
-        results.push({ channel: status.id, result: "sent", detail: `${digest.entryCount} items` });
+        const acknowledged = await this.tryRelay(status.id, digest);
+        if (!acknowledged) await this.transmit(status.id, digest);
+        const result = acknowledged ? "acknowledged" : "sent";
+        this.store.saveDelivery({ briefingId, channel: status.id, status: result, attempts, lastError: "", nextAttemptAt: null, deliveredAt: acknowledged ? null : this.clock().toISOString() }, now);
+        results.push({ channel: status.id, result, detail: acknowledged ? "The notification relay acknowledged the notice" : `${digest.entryCount} items` });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const giveUp = attempts >= MAX_ATTEMPTS;
@@ -444,16 +453,18 @@ export class Notifier {
   }
 
   /** The step the minute tick runs: the newest recent daily briefing goes out to every ready channel that has not had it. */
-  async deliverDue(): Promise<{ sent: number; failed: number }> {
+  async deliverDue(): Promise<{ sent: number; failed: number; acknowledged?: number }> {
     const now = this.clock().getTime();
     let sent = 0;
     let failed = 0;
-    const daily = this.store.listBriefings(5).find((b) => b.kind === "daily" && now - Date.parse(b.createdAt) < FRESH_HOURS * 3_600_000);
-    if (!daily) return { sent, failed };
+    let acknowledged = 0;
+    const daily = this.store.latestDailyBriefing();
+    if (!daily || now - Date.parse(daily.createdAt) >= FRESH_HOURS * 3_600_000) return { sent, failed };
     for (const r of await this.deliverBriefing(daily.id)) {
       if (r.result === "sent") sent++;
+      if (r.result === "acknowledged") acknowledged++;
       if (r.result === "failed" || r.result === "retry") failed++;
     }
-    return { sent, failed };
+    return { sent, failed, ...(acknowledged ? { acknowledged } : {}) };
   }
 }

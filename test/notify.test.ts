@@ -129,7 +129,7 @@ test("a daily briefing reaches all enabled channels quietly without a relay sett
   assert.doesNotMatch(output.join(""), /cresset/i);
 });
 
-test("an optional relay client acknowledgment completes briefing delivery and failures fall back without spooling", { timeout: 20_000 }, async (t) => {
+test("a relay acknowledgment stays separate from a direct send and relay failures fall back without spooling", { timeout: 20_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "juhandu-relay-"));
   const { store, briefing, briefer, secrets } = await fixture();
   try {
@@ -189,10 +189,20 @@ export function sendEvent() {
       fingerprint: `juhandu-email-briefing-${briefing.id}`,
     };
     await settings({});
-    assert.equal((await deliver(false))[0]?.result, "sent");
+    await notifier.test("email");
+    assert.equal(mails.length, 1);
+    mails.length = 0;
+    assert.deepEqual(await notifier.deliverDue(), { sent: 0, failed: 0, acknowledged: 1 });
+    const last = (await notifier.status())[0]?.last;
+    assert.equal(last?.status, "acknowledged");
+    assert.equal(store.getDelivery(briefing.id, "email")?.deliveredAt, null);
+    delete process.env["CRESSET_CLIENT_PATH"];
+    const direct = new Notifier({ store, secrets, getBriefing: () => briefing });
+    assert.equal((await direct.status())[0]?.last, null);
+    process.env["CRESSET_CLIENT_PATH"] = client;
     assert.equal((await deliver(false))[0]?.detail, "Already handled");
     await settings({ mode: "both" });
-    assert.equal((await deliver())[0]?.result, "sent");
+    assert.deepEqual((await deliver())[0], { channel: "email", result: "acknowledged", detail: "The notification relay acknowledged the notice" });
     assert.equal(mails.length, 0);
     assert.deepEqual(await attempts(), [receipt, receipt]);
 
@@ -378,14 +388,19 @@ test("a failed send is retried later, then given up, and the error never shows t
 });
 
 test("only the newest fresh daily briefing goes out on the tick", async () => {
-  const { store, briefer, secrets } = await fixture();
+  const { store, briefer, briefing, secrets } = await fixture();
+  const older = new Briefer(store, () => new Date(NOW.getTime() - 3_600_000)).build({ kind: "daily" });
+  const newer = new Briefer(store, () => new Date(NOW.getTime() + 60_000));
+  for (let i = 0; i < 11; i++) newer.build({ kind: i % 2 ? "ondemand" : "catchup" });
   const calls: Call[] = [];
   const notifier = new Notifier({ store, secrets, getBriefing: (id) => briefer.get(id) ?? undefined, fetchImpl: fakeFetch(calls), clock: () => NOW, pauseMs: 0 });
   await notifier.update("discord", { enabled: true }, WEBHOOK);
+  const late = new Notifier({ store, secrets, getBriefing: (id) => briefer.get(id) ?? undefined, fetchImpl: fakeFetch(calls), clock: () => new Date(NOW.getTime() + 30 * 3_600_000), pauseMs: 0 });
+  assert.deepEqual(await late.deliverDue(), { sent: 0, failed: 0 }, "the cutoff excludes a briefing 30 hours old");
   assert.deepEqual(await notifier.deliverDue(), { sent: 1, failed: 0 });
+  assert.equal(store.getDelivery(briefing.id, "discord")?.status, "sent");
+  assert.equal(store.getDelivery(older.id, "discord"), undefined);
   assert.deepEqual(await notifier.deliverDue(), { sent: 0, failed: 0 });
-  const late = new Notifier({ store, secrets, getBriefing: (id) => briefer.get(id) ?? undefined, fetchImpl: fakeFetch(calls), clock: () => new Date(NOW.getTime() + 40 * 3_600_000), pauseMs: 0 });
-  assert.deepEqual(await late.deliverDue(), { sent: 0, failed: 0 }, "a briefing older than a day and a half is not sent late");
   store.close();
 });
 
@@ -417,13 +432,14 @@ test("mail headers and bodies are encoded and dot-stuffed", () => {
 });
 
 /** A tiny SMTP server that records what the client says. */
-async function smtpServer(options: { auth?: boolean; rejectRcpt?: boolean } = {}) {
+async function smtpServer(options: { auth?: boolean; rejectAuth?: "plain" | "login" | "user" | "password"; rejectRcpt?: boolean } = {}) {
   const log: string[] = [];
   const server = net.createServer((socket) => {
     socket.setEncoding("utf8");
     socket.on("error", () => undefined);
     socket.write("220 test ESMTP\r\n");
     let data = false;
+    let login = 0;
     let buffer = "";
     socket.on("data", (chunk: string) => {
       buffer += chunk;
@@ -439,8 +455,18 @@ async function smtpServer(options: { auth?: boolean; rejectRcpt?: boolean } = {}
           continue;
         }
         log.push(line);
-        if (line.startsWith("EHLO")) socket.write(options.auth ? "250-test\r\n250 AUTH PLAIN LOGIN\r\n" : "250 test\r\n");
-        else if (line.startsWith("AUTH PLAIN")) socket.write("235 ok\r\n");
+        const rejected = `535 rejected ${line}\r\n`;
+        if (line.startsWith("EHLO")) {
+          const auth = options.auth || options.rejectAuth === "plain" ? " PLAIN LOGIN" : options.rejectAuth ? " LOGIN" : "";
+          socket.write(auth ? `250-test\r\n250 AUTH${auth}\r\n` : "250 test\r\n");
+        } else if (line.startsWith("AUTH PLAIN")) socket.write(options.rejectAuth ? rejected : "235 ok\r\n");
+        else if (line === "AUTH LOGIN") {
+          login = 1;
+          socket.write(options.rejectAuth === "login" ? rejected : "334 username\r\n");
+        } else if (login === 1) {
+          login = 2;
+          socket.write(options.rejectAuth === "user" ? rejected : "334 password\r\n");
+        } else if (login === 2) socket.write(rejected);
         else if (line.startsWith("RCPT") && options.rejectRcpt) socket.write("550 no such user\r\n");
         else if (line.startsWith("MAIL") || line.startsWith("RCPT")) socket.write("250 ok\r\n");
         else if (line === "DATA") {
@@ -466,6 +492,23 @@ test("sendMail speaks SMTP to a local server and logs in with PLAIN", async () =
     assert.ok(smtp.log.some((l) => l === "DATA> Subject: Subject line"));
   } finally {
     await smtp.close();
+  }
+});
+
+test("SMTP authentication failures keep commands and replies out of briefing history", async (t) => {
+  const { store, secrets, briefer, briefing } = await fixture();
+  t.after(() => store.close());
+  const notifier = new Notifier({ store, secrets, getBriefing: (id) => briefer.get(id) ?? undefined, clock: () => NOW });
+  for (const [step, label] of [["plain", "SMTP AUTH PLAIN"], ["login", "SMTP AUTH LOGIN"], ["user", "the SMTP login name"], ["password", "the SMTP password"]] as const) {
+    const smtp = await smtpServer({ rejectAuth: step });
+    try {
+      await notifier.update("email", { enabled: true, host: "127.0.0.1", port: smtp.port, security: "none", user: "fixture-user", from: "a@example.com", to: ["b@example.com"] }, "fixture-password");
+      const [result] = await notifier.deliverBriefing(briefing.id, { force: true });
+      assert.equal(result?.detail, `The mail server rejected ${label} (535)`);
+      assert.equal((await notifier.status())[0]?.last?.error, result?.detail);
+    } finally {
+      await smtp.close();
+    }
   }
 });
 

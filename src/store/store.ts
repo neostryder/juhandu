@@ -639,7 +639,7 @@ function toSource(row: Row): Source {
 export interface Delivery {
   briefingId: number;
   channel: string;
-  status: "sent" | "retry" | "failed";
+  status: "sent" | "acknowledged" | "retry" | "failed";
   attempts: number;
   lastError: string;
   nextAttemptAt: string | null;
@@ -1332,6 +1332,11 @@ export class Store {
       const { body: _body, ...rest } = this.toBriefing(r);
       return rest;
     });
+  }
+
+  latestDailyBriefing(): Pick<StoredBriefing, "id" | "createdAt"> | undefined {
+    const row = this.db.prepare("SELECT id, created_at FROM briefings WHERE kind = 'daily' ORDER BY created_at DESC, id DESC LIMIT 1").get() as Row | undefined;
+    return row ? { id: Number(row["id"]), createdAt: String(row["created_at"]) } : undefined;
   }
 
   /** Marks every unread item read, for the explicit catch-up action after an import. Returns how many changed. */

@@ -717,8 +717,14 @@ class VzConnect extends HTMLElement {
     const note = el("p", { class: "last", role: "status" });
     const last = channel.last;
     if (last) {
-      note.textContent = last.status === "sent" ? `The last briefing went out ${new Date(last.at).toLocaleString()}.` : `${last.status === "retry" ? "The last send failed and will be tried again" : "The last send failed and was given up"}: ${last.error}`;
-      note.classList.toggle("bad", last.status !== "sent");
+      if (last.status === "acknowledged") {
+        note.textContent = `The notification relay acknowledged the last briefing notice ${new Date(last.at).toLocaleString()}.`;
+      } else if (last.status === "sent") {
+        note.textContent = last.error || `The last briefing went out ${new Date(last.at).toLocaleString()}.`;
+      } else {
+        note.textContent = `${last.status === "retry" ? "The last send failed and will be tried again" : "The last send failed and was given up"}: ${last.error}`;
+        note.classList.add("bad");
+      }
     }
     const save = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "primary", text: "Save" }));
     const test = /** @type {HTMLButtonElement} */ (el("button", { type: "button", text: "Send a test" }));
