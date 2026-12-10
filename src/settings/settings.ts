@@ -3,7 +3,8 @@
 // environment keeps working and the screen shows those values as set by the server. Addresses, model names and switches are kept in the
 // database's meta table; keys go to the secret store, and only whether a key is set ever leaves this file.
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { buildProvider, chooseAdapter, cogitatorPresent, endpointFrom, isLoopback } from "../models/setup.ts";
 import type { OpenAIEndpoint } from "../models/openai.ts";
 import { envWithSecrets } from "../secrets/env.ts";
@@ -167,6 +168,7 @@ export class AppSettings {
   private readonly resolve: Resolver;
   private readonly finder: ProgramFinder;
   private readonly container: boolean;
+  private readonly installed: Env;
 
   constructor(options: SettingsOptions) {
     this.store = options.store;
@@ -178,6 +180,12 @@ export class AppSettings {
     this.resolve = options.resolve ?? systemResolver;
     this.finder = options.finder ?? new ProgramFinder();
     this.container = options.container ?? existsSync("/.dockerenv");
+    const launcher = join(this.dataDir, "launch-settings.json");
+    try {
+      this.installed = existsSync(launcher) ? (JSON.parse(readFileSync(launcher, "utf8")) as { environment?: Env }).environment ?? {} : {};
+    } catch {
+      throw new Error("The saved launcher settings could not be read.");
+    }
   }
 
   private saved(): Saved {
@@ -213,7 +221,14 @@ export class AppSettings {
     }
     // Vectors from different models must never be compared, so a model chosen here also names the vectors it makes.
     const embedModel = saved.endpoints?.embed?.model;
-    if (embedModel && !this.env["JUHANDU_EMBED_MODEL"]) fill("JUHANDU_EMBED_TAG", embedModel);
+    const installedUrl = this.installed["JUHANDU_EMBED_URL"];
+    if (installedUrl && !this.env["JUHANDU_EMBED_URL"] && (!out["JUHANDU_EMBED_URL"] || out["JUHANDU_EMBED_URL"] === installedUrl)) {
+      out["JUHANDU_EMBED_URL"] = installedUrl;
+      if (!out["JUHANDU_EMBED_MODEL"]) out["JUHANDU_EMBED_MODEL"] = this.installed["JUHANDU_EMBED_MODEL"];
+      if (!out["JUHANDU_EMBED_LOCAL"]) out["JUHANDU_EMBED_LOCAL"] = this.installed["JUHANDU_EMBED_LOCAL"];
+      if (!out["JUHANDU_EMBED_TAG"] && out["JUHANDU_EMBED_MODEL"] === this.installed["JUHANDU_EMBED_MODEL"]) out["JUHANDU_EMBED_TAG"] = this.installed["JUHANDU_EMBED_TAG"];
+    }
+    if (embedModel && !this.env["JUHANDU_EMBED_MODEL"] && !out["JUHANDU_EMBED_TAG"]) fill("JUHANDU_EMBED_TAG", embedModel);
     fill("JUHANDU_LOCAL_AI", saved.host);
     fill("JUHANDU_COGITATOR_URL", saved.cogitatorUrl);
     if (saved.video === false) fill("JUHANDU_VIDEO", "off");
@@ -251,13 +266,15 @@ export class AppSettings {
     const endpoints: EndpointView[] = [];
     for (const spec of ENDPOINTS) {
       const s = saved.endpoints?.[spec.id] ?? {};
-      const url = this.field(`${spec.prefix}_URL`, s.url, "");
-      const localVar = `${spec.prefix}_LOCAL`;
-      const local: FieldView<boolean> = this.env[localVar] ? { value: this.env[localVar] === "1", from: "server", variable: localVar } : typeof s.local === "boolean" ? { value: s.local, from: "saved", variable: localVar } : { value: url.value ? isLoopback(url.value) : false, from: "default", variable: localVar };
+      const prefix = spec.prefix;
+      const embed = spec.id === "embed";
+      const url = this.field(`${prefix}_URL`, s.url, embed ? effective[`${prefix}_URL`] ?? "" : "");
+      const localVar = `${prefix}_LOCAL`;
+      const local: FieldView<boolean> = this.env[localVar] ? { value: this.env[localVar] === "1", from: "server", variable: localVar } : typeof s.local === "boolean" ? { value: s.local, from: "saved", variable: localVar } : { value: effective[localVar] === undefined ? Boolean(url.value && isLoopback(url.value)) : effective[localVar] === "1", from: "default", variable: localVar };
       endpoints.push({
         id: spec.id,
         url: { ...url, value: url.value ? safeUrl(url.value) : "" },
-        model: this.field(`${spec.prefix}_MODEL`, s.model, spec.defaultModel),
+        model: this.field(`${prefix}_MODEL`, s.model, (embed ? effective[`${prefix}_MODEL`] : undefined) ?? spec.defaultModel),
         local,
         key: await this.keyView([`${spec.prefix}_KEY`], [spec.stored]),
       });
