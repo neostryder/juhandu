@@ -2,9 +2,9 @@
 // themselves, so a new release is fetched fresh past the browser's cache, the service worker's cache, and any CDN in front of the server.
 // A file asked for under the current version never changes, so it may be cached for a year; everything else is checked on every use.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { extname, join, normalize, resolve, sep } from "node:path";
+import { extname, join, resolve } from "node:path";
 
 /** Written in a script where the version belongs; replaced when the script is served. */
 export const VERSION_MARK = "__JUHANDU_VERSION__";
@@ -13,20 +13,24 @@ const ALWAYS_CHECK = "no-cache";
 /** How long a computed version is trusted before the files are looked at again, so an edit during development shows up. */
 const RECHECK_MS = 1_000;
 
-function filesUnder(root: string): string[] {
-  const out: string[] = [];
-  const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else out.push(full);
-    }
-  };
-  walk(root);
-  return out.sort();
+const ASSETS = new Set([
+  "app.js", "briefing.js", "connect.js", "feeds.js", "gestures.js", "index.html", "login.js", "manifest.webmanifest",
+  "pipes.js", "rules.js", "setup.js", "sw.js", "tmdb-logo.svg", "tokens.css", "ui.js", "watch.js",
+  "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
+]);
+
+function assetFile(root: string, relative: string): string | null {
+  if (!ASSETS.has(relative)) return null;
+  if (relative.startsWith("icons/") && !lstatSync(join(root, "icons"), { throwIfNoEntry: false })?.isDirectory()) return null;
+  const file = join(root, relative);
+  return lstatSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
 }
 
-/** A hash of every file under the folder, names included, so any change to the app gives a new version. */
+function filesUnder(root: string): string[] {
+  return [...ASSETS].map((name) => assetFile(root, name)).filter((file) => file !== null).sort();
+}
+
+/** A hash of the shipped assets, names included, so changes to the app give a new version. */
 export function versionOf(root: string): string {
   const hash = createHash("sha256");
   for (const file of filesUnder(root)) hash.update(file.slice(root.length)).update("\0").update(readFileSync(file)).update("\0");
@@ -73,16 +77,12 @@ export class WebAssets {
 
   /** The file for a request path, ready to send, or null when there is none. `asked` is the request's v parameter. */
   async read(pathname: string, asked: string | null): Promise<WebFile | null> {
-    let relative: string;
-    try {
-      relative = pathname === "/" ? "index.html" : normalize(decodeURIComponent(pathname)).replace(/^[/\\]+/, "");
-    } catch {
-      return null;
-    }
-    const full = resolve(join(this.root, relative));
-    if (full !== this.root && !full.startsWith(this.root + sep)) return null;
+    let full: string;
     let raw: Buffer;
     try {
+      const file = assetFile(this.root, pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1)));
+      if (!file) return null;
+      full = file;
       raw = await readFile(full);
     } catch {
       return null;
