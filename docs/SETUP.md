@@ -1,6 +1,6 @@
 # Setting up Juhandu
 
-Every setting is optional. A fresh clone runs with `pnpm start` and no settings at all: it listens on http://127.0.0.1:8787, keeps its data in the project's `data` folder, and leaves the AI features off until you connect a model. Models and video reading can be set up on the Connect screen while Juhandu runs, and every setting can also come from an environment variable.
+Every setting is optional. A fresh clone started with `pnpm start` listens on http://127.0.0.1:8787 and keeps its data in the project's `data` folder by default. The Connect screen configures models, video reading, and briefing delivery while Juhandu runs. Model and video settings can also come from environment variables.
 
 ## Connecting models
 
@@ -60,7 +60,17 @@ Each question is asked twice in one request, the second time phrased the other w
 
 Every feed is public or private. Public items may go to any endpoint. Private items go only to endpoints on this machine and to endpoints named in `JUHANDU_PRIVATE_ALLOW`, a comma-separated list of `embeddings`, `chat`, `transcription`, `vision` and `jev`. When no allowed endpoint is available, the work on a private item waits in the queue.
 
-### Newsletter mail
+## Briefing delivery
+
+On the Connect screen, **Daily briefing delivery** configures email, Telegram, and Discord. Each channel starts off. **Save** applies the channel settings, **Send a test** sends a sample using the saved settings even while the channel is off, and **Send the latest briefing now** sends the newest stored briefing to enabled channels with complete settings.
+
+- Email uses an SMTP server, a From address, and up to five To addresses. The default is STARTTLS on port 587. The other security options are TLS and unencrypted SMTP. A login name and password are needed if the server requires authentication. Juhandu accepts an unencrypted connection with a password only for a loopback host. The secret store name for the password is `notify.email.password`.
+- Telegram uses a bot token and a chat ID. The ID can be a number, including a negative number, or an `@channelname`. The bot needs permission to post in the destination chat. **Deliver quietly** sends the message without sound. The secret store name for the token is `notify.telegram.token`.
+- Discord posts to a channel using a webhook address or sends a direct message using a bot token and your Discord user ID. Discord's Developer Mode adds the **Copy User ID** option when you right-click your name. Discord delivers a direct message only when the bot shares a server with you and your privacy settings allow direct messages from that server's members. The webhook address and bot token are stored separately as `notify.discord.webhook` and `notify.discord.token`. **Send quietly** is on by default.
+
+Juhandu automatically sends only the newest daily briefing from the past 30 hours. A failed send can be retried twice, first after 15 minutes and then after another 30 minutes. Items from private feeds are excluded by default. Only email can include them, and it does so only when **Include items from private feeds** is enabled.
+
+## Newsletter mail
 
 The mail door lets newsletters arrive in Juhandu beside your feeds. Another program that has already accepted the newsletter, such as a mail filter, pushes each message to Juhandu as JSON. Juhandu holds no mailbox login and never reads a mailbox.
 
@@ -175,7 +185,7 @@ Settings go in a `.env` file next to `compose.yaml`, one `NAME=value` per line, 
 
 Inside the container the server listens on `0.0.0.0`, so the start-up warning about listening beyond this machine always prints there. The warning describes the address inside the container. `compose.yaml` publishes the port on the host's 127.0.0.1 only, so nothing else on the network reaches it.
 
-From inside the container, `127.0.0.1` is the container itself, so a model server running on the Docker host is reached at `host.docker.internal`, for example `JUHANDU_CHAT_URL=http://host.docker.internal:8080/v1`. Docker Desktop provides that name. On Linux, add `extra_hosts: ["host.docker.internal:host-gateway"]` to the `juhandu` service in `compose.yaml`. Since `host.docker.internal` is not a loopback address, Juhandu treats that endpoint as off this machine and sends it no private items. To let private items through, set the endpoint's `_LOCAL` variable to `1`, such as `JUHANDU_CHAT_LOCAL=1`, or name the endpoint in `JUHANDU_PRIVATE_ALLOW`, such as `JUHANDU_PRIVATE_ALLOW=embeddings,chat`.
+From inside the container, `127.0.0.1` is the container itself, so a model server running on the Docker host is reached at `host.docker.internal`, for example `JUHANDU_CHAT_URL=http://host.docker.internal:8080/v1`. Docker Desktop provides that name. On Linux, the `juhandu` service in `compose.yaml` needs `extra_hosts: ["host.docker.internal:host-gateway"]`. Juhandu treats that address as remote unless the endpoint's `_LOCAL` variable is set to `1`. An embedding server on the Docker host needs `JUHANDU_EMBED_LOCAL=1` to be used. A chat server at that address can receive private items when `JUHANDU_CHAT_LOCAL=1` is set or `chat` appears in `JUHANDU_PRIVATE_ALLOW`.
 
 The image includes yt-dlp, which is enough to read a video's own captions. Reading a video that has no captions also needs ffmpeg, which adds about 125 MB to the image, so it is left out unless the image is built with `VIDEO_TOOLS=full`. The build argument takes `captions`, the default, which adds yt-dlp alone at about 22 MB; `full`, which adds both; and `none`, which leaves only Gemini. To build with ffmpeg, put `VIDEO_TOOLS=full` in `.env` and run `docker compose up -d --build`, or build once with this command and then run `docker compose up -d`:
 
@@ -205,11 +215,11 @@ docker compose down -v
 
 ## Off-machine backups
 
-`scripts/backup-to-r2.sh` runs on the Docker host and copies the database to an S3-compatible bucket such as Cloudflare R2. The running container makes a consistent copy with SQLite's `VACUUM INTO`, so Juhandu keeps working during the backup. If `sqlite3` is installed on the host, the script checks the copy with `PRAGMA integrity_check`. Then it compresses and encrypts the copy, uploads it as `juhandu/juhandu-<UTC timestamp>.sqlite.gz.enc`, and compares the uploaded size with the local one. It needs curl 7.75 or newer for request signing, and hands the access key to curl on standard input so it stays out of process listings.
+`scripts/backup-to-r2.sh` runs on the Docker host and copies the database to an S3-compatible bucket such as Cloudflare R2. The running container makes a consistent copy with SQLite's `VACUUM INTO`, so Juhandu keeps working during the backup. If `sqlite3` is installed on the host, the script checks the copy with `PRAGMA integrity_check`. The script compresses the copy, encrypts it by default, uploads it, and compares the uploaded size with the local one. It needs curl 7.75 or newer for request signing, and hands the access key to curl on standard input so it stays out of process listings.
 
 Only the database is copied. Feed logins stay in the data volume's secrets folder, so after a restore the feeds that need a login ask for it again.
 
-Each backup is encrypted on the host before it is uploaded. The script uses `openssl` to encrypt the compressed copy with AES-256-CBC, with a key derived from `JUHANDU_BACKUP_PASSPHRASE` by PBKDF2 (600000 iterations and a random salt), and uploads it as `juhandu/juhandu-<UTC timestamp>.sqlite.gz.enc`. The passphrase reaches `openssl` through the environment, so it stays out of process listings too. Nobody can read an encrypted backup without the passphrase, so keep a copy of it somewhere other than the Docker host, such as a password manager and a printed sheet. The host needs `openssl`, which macOS and most Linux systems already have.
+The script uses `openssl` to encrypt the compressed copy with AES-256-CBC, with a key derived from `JUHANDU_BACKUP_PASSPHRASE` by PBKDF2 (600000 iterations and a random salt), and uploads it as `juhandu/juhandu-<UTC timestamp>.sqlite.gz.enc`. With `JUHANDU_BACKUP_ENCRYPT=off`, it uploads a plain `.sqlite.gz` copy. The passphrase reaches `openssl` through the environment. An encrypted backup needs the passphrase to restore, so a copy of the passphrase should be kept somewhere other than the Docker host.
 
 Settings come from the environment, a `backup.env` file next to `compose.yaml`, or the file named by `JUHANDU_BACKUP_ENV`. Run `chmod 600 backup.env` so only its owner can read it.
 
@@ -331,8 +341,6 @@ API keys, feed logins, notification passwords and the MCP token live in a secret
 New secrets are written to the credential store, or to the folder when there is no credential store. The `env` and `bws` backends are read only.
 
 To hand a secret in as an environment variable, take its name, uppercase it, turn every character other than a letter or digit into `_`, and put `JUHANDU_SECRET_` in front. The secret `notify.telegram.token` becomes `JUHANDU_SECRET_NOTIFY_TELEGRAM_TOKEN`. The names in use are `cogitator/interactive`, `cogitator/background`, `embed/key`, `chat/key`, `transcribe/key`, `vision/key`, `youtube/key`, `jev/key`, `jev/gateway_token`, `gemini_api_key`, `notify.email.password`, `notify.telegram.token`, `notify.discord.webhook`, `notify.discord.token`, `mcp.token`, `mail.token`, `trakt/client_id`, `trakt/tokens`, `tmdb/token`, and `source/<id>` for each feed login. A key set directly in its own environment variable, such as `JUHANDU_CHAT_KEY`, wins over the stored secret.
-
-Discord delivery has two ways, chosen on the Connect screen. Posting to a channel uses the webhook address, stored as `notify.discord.webhook`. A direct message uses a Discord bot's token, stored as `notify.discord.token` or handed in as `JUHANDU_SECRET_NOTIFY_DISCORD_TOKEN`, along with your Discord user id, which is kept with the other settings because it is not secret. To copy your user id, turn on Developer Mode in Discord, then right-click your name and choose Copy User ID. Discord delivers the direct message only when the bot shares a server with you and your privacy settings allow direct messages from that server's members. Both secrets can be stored at once, and only the chosen way's secret is used.
 
 ## Command-line tools
 

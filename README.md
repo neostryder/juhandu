@@ -4,7 +4,7 @@ Juhandu is a self-hosted feed reader that reads your feeds for you. It polls RSS
 
 The AI parts run on a model server on your own machine or on any OpenAI-style endpoint you point it at. Without a model, Juhandu still works as a reader: rules that need no model keep hiding and sorting items, and briefings and pipes show headlines in place of summaries.
 
-A clone needs Node 26 or newer. From the project folder, `pnpm start` serves the app at http://127.0.0.1:8787, and `pnpm install` is needed only for the type checker. `docker compose up -d --build` runs the same app in a container. [docs/SETUP.md](docs/SETUP.md) lists every setting, and the other guides are linked under [More](#more).
+A clone needs Node 26 or newer. From the project folder, `pnpm start` serves the app at http://127.0.0.1:8787, and `pnpm install` is needed only for the type checker. `docker compose up -d --build` runs the same app in a container. The [setup guide](docs/SETUP.md) covers configuration. [More](#more) links to the other guides.
 
 ## There is no sign-in yet
 
@@ -95,7 +95,7 @@ stateDiagram-v2
 
 *Source of truth: `src/proposals/proposer.ts`, `src/taste/meter.ts`, and `src/rules/rules.ts`. Automatic promotion also requires the Wilson lower-bound checks in `meter.ts`.*
 
-Every item gets an embedding from your embedding model. Like or dislike an item and, if you want, add a one-line reason. Juhandu uses your votes to order the briefing; taste alone never hides anything. Now and then the Reading screen asks about an item the model is unsure of, at most three a day by default, and the Rules screen changes the number or switches it off.
+Juhandu uses an embedding model to learn from your likes and dislikes when one is configured. Each vote can include a one-line reason. Juhandu uses your votes to order the briefing, and taste alone never hides anything. The Reading screen sometimes asks about an item the model is unsure of, up to three times a day by default. The Rules screen changes the number or switches off those questions.
 
 When enough of your votes point the same way, a model drafts a rule from them, tests it against your past votes and offers it on the Rules screen. An accepted proposal is tried quietly until it passes a promotion meter: 30 votes at 95 percent agreement, or 50 votes at 98 percent for a rule that would match a tenth or more of your items. A live learned rule still lets 1 in 20 of its matches through so you can check it is still right. Proposals need both a chat model and an embedding model.
 
@@ -119,7 +119,7 @@ The Pipes screen builds new feeds from your existing ones with a form. A pipe re
 
 ### Delivery
 
-The Connect screen sends the daily briefing by email, Telegram or Discord. Email goes through Juhandu's own SMTP client (STARTTLS on port 587 by default, or TLS, or none for a local relay), and it will not send a password over an unencrypted link to anything but this machine. Discord delivery either posts to a channel through a webhook or has a Discord bot send you a direct message. Items from private feeds are left out of every message by default; email can be told to include them, and Telegram and Discord never can. A failed send is retried up to three times. Only the latest daily briefing from the past 30 hours goes out automatically, and Send the latest briefing now sends one by hand.
+The Connect screen sets up briefing delivery by email over SMTP, by Telegram bot, and by Discord webhook or bot direct message. Only email can include private items, and it does so only when enabled in the email settings. Juhandu sends the latest daily briefing automatically while it is less than 30 hours old and retries a failed send up to twice. **Send the latest briefing now** sends the newest stored briefing on demand. The [setup guide](docs/SETUP.md#briefing-delivery) explains how to configure and test each channel.
 
 ### AI assistants
 
@@ -202,7 +202,7 @@ flowchart TD
 
 Juhandu needs Node 26 or newer. Node runs the TypeScript source directly by stripping the types, so there is no build step, and Juhandu has no runtime npm dependencies ([DEPENDENCIES.md](DEPENDENCIES.md) lists what it does use).
 
-AI features need an embedding model and a chat model, on your own machine or behind an OpenAI-style API. The video reader can also use yt-dlp, ffmpeg, a Google API key for Gemini, a speech-to-text server and a vision server. All of these are optional.
+Chat and embedding models can be configured independently. The chat model writes summaries, the embedding model supports taste, and rule proposals require both. The video reader can also use yt-dlp, ffmpeg, a Google API key for Gemini, a speech-to-text server, and a vision server. All of these are optional.
 
 ## Getting started
 
@@ -226,7 +226,7 @@ docker compose up -d --build
 
 ## Connecting models
 
-The Connect screen connects models while Juhandu runs: it saves each key in the secret store, tests the connection, and applies the change without a restart. Environment variables work too, and they win over anything saved on the screen. To turn on the AI features that way, point `JUHANDU_EMBED_URL` and `JUHANDU_CHAT_URL` at any OpenAI-style embedding and chat endpoints, such as a model server running on this machine. The start-up log says which model adapter Juhandu chose, or that AI features are off. [docs/SETUP.md](docs/SETUP.md) lists every setting, explains the judges and the optional integrations, and covers secrets and the command-line tools.
+The Connect screen connects models while Juhandu runs: it saves each key in the secret store, tests the connection, and applies the change without a restart. Environment variables work too, and they win over anything saved on the screen. To turn on the AI features that way, point `JUHANDU_EMBED_URL` and `JUHANDU_CHAT_URL` at any OpenAI-style embedding and chat endpoints, such as a model server running on this machine. The start-up log says which model adapter Juhandu chose, or that AI features are off. The [setup guide](docs/SETUP.md) covers environment settings, judges, optional integrations, secrets, and command-line tools.
 
 ## Privacy
 
