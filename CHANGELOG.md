@@ -21,6 +21,7 @@ All notable changes to Juhandu are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- [Visible] [Security] **Feed requests connect only to checked addresses.** A public feed cannot use a redirect or a discovered link to reach a private network by changing its DNS answer.
 - [Visible] [Security] **SMTP authentication errors omit credentials and reply text.** The error names the failed step and gives the SMTP status code.
 - [Visible] [Security] **The web server serves only shipped assets.** Docker excludes local environment files and configuration overrides from its build context.
 - [Visible] **Automatic delivery finds the newest daily briefing even when newer manual briefings exist.**
