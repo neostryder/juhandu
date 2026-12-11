@@ -85,29 +85,35 @@ export interface ChannelStatus {
   last: { briefingId: number; status: Delivery["status"]; at: string; error: string } | null;
 }
 
-interface CressetConfig {
+interface DeliveryResult {
+  channel: ChannelId;
+  result: Delivery["status"] | "skipped";
+  detail: string;
+}
+
+interface RelayConfig {
   senders?: Record<string, Record<string, unknown>>;
 }
 
-interface CressetClient {
-  loadConfig(): CressetConfig;
-  senderConfig(cfg: CressetConfig, name: string): Record<string, unknown> & { url?: string };
+interface RelayClient {
+  loadConfig(): RelayConfig;
+  senderConfig(cfg: RelayConfig, name: string): Record<string, unknown> & { url?: string };
   getToken(sender: Record<string, unknown>): string;
   buildEvent(fields: Record<string, unknown>, sender: Record<string, unknown>): Record<string, unknown>;
   httpPost(url: string, path: string, token: string, event: Record<string, unknown>, timeoutSeconds: number): Promise<{ status: number }>;
 }
 
-interface CressetAttempt {
+interface RelayAttempt {
   client: string;
   name: string;
   fields: Record<string, unknown>;
 }
 
-async function sendCresset({ client, name, fields }: CressetAttempt): Promise<boolean> {
-  const { loadConfig, senderConfig, getToken, buildEvent, httpPost }: CressetClient = await import(pathToFileURL(client).href);
+async function sendRelay({ client, name, fields }: RelayAttempt): Promise<boolean> {
+  const { loadConfig, senderConfig, getToken, buildEvent, httpPost }: RelayClient = await import(pathToFileURL(client).href);
   const cfg = loadConfig();
   const entry = cfg.senders?.[name];
-  // Legacy "both" uses Cresset first with direct delivery as fallback.
+  // Existing sender configurations depend on both mode values.
   if (entry?.mode !== "both" && entry?.mode !== "cresset") return false;
   const sender = senderConfig(cfg, name);
   if (!sender.url?.trim()) return false;
@@ -118,8 +124,8 @@ async function sendCresset({ client, name, fields }: CressetAttempt): Promise<bo
   return status >= 200 && status < 300;
 }
 
-if (workerData?.juhanduCressetAttempt) {
-  parentPort?.postMessage(await sendCresset(workerData.juhanduCressetAttempt).catch(() => false));
+if (workerData?.juhanduRelayAttempt) {
+  parentPort?.postMessage(await sendRelay(workerData.juhanduRelayAttempt).catch(() => false));
 }
 
 export interface NotifierDeps {
@@ -131,7 +137,6 @@ export interface NotifierDeps {
   clock?: () => Date;
   /** Pause between the messages of one digest; tests set it to 0. */
   pauseMs?: number;
-  cressetClient?: string;
 }
 
 /** The SecretStore name for what a channel needs right now. Discord needs a bot token in dm mode and a webhook address otherwise. */
@@ -151,7 +156,7 @@ export class Notifier {
   private readonly mailer: NonNullable<NotifierDeps["mailer"]>;
   private readonly clock: () => Date;
   private readonly pauseMs: number;
-  private readonly cressetClient: string | undefined;
+  private readonly relayClientPath: string | undefined;
 
   constructor(deps: NotifierDeps) {
     this.store = deps.store;
@@ -161,7 +166,7 @@ export class Notifier {
     this.mailer = deps.mailer ?? sendMail;
     this.clock = deps.clock ?? (() => new Date());
     this.pauseMs = deps.pauseMs ?? 600;
-    this.cressetClient = deps.cressetClient ?? process.env["CRESSET_CLIENT_PATH"];
+    this.relayClientPath = process.env["CRESSET_CLIENT_PATH"];
   }
 
   config(): NotifyConfig {
@@ -272,7 +277,8 @@ export class Notifier {
         if (!secretSet) missing.push("the bot token");
         if (!config.discord.userId) missing.push("your Discord user id");
       } else if (!secretSet) missing.push("the webhook address");
-      const d = last.get(id);
+      const previous = last.get(id);
+      const d = previous?.status === "acknowledged" && !this.relayClientPath ? undefined : previous;
       out.push({
         id,
         label: id === "email" ? "Email" : id === "telegram" ? "Telegram" : "Discord",
@@ -361,11 +367,11 @@ export class Notifier {
     await this.transmit(id, testDigest());
   }
 
-  private async tryCresset(id: ChannelId, digest: Digest): Promise<boolean> {
-    if (!this.cressetClient || (id === "email" && this.config().email.includePrivate)) return false;
+  private async tryRelay(id: ChannelId, digest: Digest): Promise<boolean> {
+    if (!this.relayClientPath || (id === "email" && this.config().email.includePrivate)) return false;
     const name = `juhandu-${id}`;
-    const attempt: CressetAttempt = {
-      client: this.cressetClient, name,
+    const attempt: RelayAttempt = {
+      client: this.relayClientPath, name,
       fields: {
         title: "Juhandu briefing delivery", description: `Juhandu processed a briefing with ${digest.entryCount} items.`,
         category: "digest", kind: "digest", scope: "owner", class: `briefing-${id}`, severity: 4,
@@ -374,7 +380,10 @@ export class Notifier {
     };
     return new Promise<boolean>((resolve) => {
       // The kit can block on disk or a credential command.
-      const worker = new Worker(new URL(import.meta.url), { execArgv: [], workerData: { juhanduCressetAttempt: attempt } });
+      const worker = new Worker(new URL(import.meta.url), { execArgv: [], workerData: { juhanduRelayAttempt: attempt }, stdout: true, stderr: true });
+      // Client diagnostics can expose relay configuration during direct fallback.
+      worker.stdout.resume();
+      worker.stderr.resume();
       const deadline = setTimeout(() => {
         void worker.terminate();
         worker.unref();
@@ -395,14 +404,14 @@ export class Notifier {
   }
 
   /**
-   * Sends one briefing to the channels that are on and complete. Without force, a channel that already has it (or is waiting out a retry) is skipped.
+   * Processes one briefing for the channels that are on and complete. Completed attempts and pending retries are skipped unless forced.
    * Returns what happened per channel.
    */
-  async deliverBriefing(briefingId: number, options: { force?: boolean; only?: ChannelId[] } = {}): Promise<{ channel: ChannelId; result: "sent" | "retry" | "failed" | "skipped"; detail: string }[]> {
+  async deliverBriefing(briefingId: number, options: { force?: boolean; only?: ChannelId[] } = {}): Promise<DeliveryResult[]> {
     const briefing = this.getBriefing(briefingId);
     if (!briefing) throw new NotifyError("No such briefing");
     const now = this.clock();
-    const results: { channel: ChannelId; result: "sent" | "retry" | "failed" | "skipped"; detail: string }[] = [];
+    const results: DeliveryResult[] = [];
     for (const status of await this.status()) {
       if (options.only && !options.only.includes(status.id)) continue;
       if (!status.ready) {
@@ -411,7 +420,7 @@ export class Notifier {
       }
       const existing = this.store.getDelivery(briefingId, status.id);
       if (!options.force && existing) {
-        if (existing.status === "sent" || existing.status === "failed") {
+        if (existing.status !== "retry") {
           results.push({ channel: status.id, result: "skipped", detail: "Already handled" });
           continue;
         }
@@ -428,9 +437,11 @@ export class Notifier {
         continue;
       }
       try {
-        if (!(await this.tryCresset(status.id, digest))) await this.transmit(status.id, digest);
-        this.store.saveDelivery({ briefingId, channel: status.id, status: "sent", attempts, lastError: "", nextAttemptAt: null, deliveredAt: this.clock().toISOString() }, now);
-        results.push({ channel: status.id, result: "sent", detail: `${digest.entryCount} items` });
+        const acknowledged = await this.tryRelay(status.id, digest);
+        if (!acknowledged) await this.transmit(status.id, digest);
+        const result = acknowledged ? "acknowledged" : "sent";
+        this.store.saveDelivery({ briefingId, channel: status.id, status: result, attempts, lastError: "", nextAttemptAt: null, deliveredAt: acknowledged ? null : this.clock().toISOString() }, now);
+        results.push({ channel: status.id, result, detail: acknowledged ? "The notification relay acknowledged the notice" : `${digest.entryCount} items` });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const giveUp = attempts >= MAX_ATTEMPTS;
@@ -442,16 +453,18 @@ export class Notifier {
   }
 
   /** The step the minute tick runs: the newest recent daily briefing goes out to every ready channel that has not had it. */
-  async deliverDue(): Promise<{ sent: number; failed: number }> {
+  async deliverDue(): Promise<{ sent: number; failed: number; acknowledged?: number }> {
     const now = this.clock().getTime();
     let sent = 0;
     let failed = 0;
-    const daily = this.store.listBriefings(5).find((b) => b.kind === "daily" && now - Date.parse(b.createdAt) < FRESH_HOURS * 3_600_000);
-    if (!daily) return { sent, failed };
+    let acknowledged = 0;
+    const daily = this.store.latestDailyBriefing();
+    if (!daily || now - Date.parse(daily.createdAt) >= FRESH_HOURS * 3_600_000) return { sent, failed };
     for (const r of await this.deliverBriefing(daily.id)) {
       if (r.result === "sent") sent++;
+      if (r.result === "acknowledged") acknowledged++;
       if (r.result === "failed" || r.result === "retry") failed++;
     }
-    return { sent, failed };
+    return { sent, failed, ...(acknowledged ? { acknowledged } : {}) };
   }
 }

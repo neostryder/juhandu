@@ -101,9 +101,12 @@ class Conn {
   }
 
   /** Sends a command and reads the reply, which must start with one of the expected first digits or codes. */
-  async command(line: string, ok: number[]): Promise<Reply> {
+  async command(line: string, ok: number[], authStep?: string): Promise<Reply> {
     this.write(line + "\r\n");
-    return this.expect(ok, line.split(" ")[0] ?? line);
+    if (!authStep) return this.expect(ok, line.split(" ")[0] ?? line);
+    const reply = await this.read();
+    if (!ok.includes(reply.code)) throw new SmtpError(`The mail server rejected ${authStep} (${reply.code})`);
+    return reply;
   }
 
   async expect(ok: number[], what: string): Promise<Reply> {
@@ -212,11 +215,11 @@ export async function sendMail(server: MailServer, mail: Mail, now = new Date())
     if (server.user && server.password) {
       const auth = caps.find((c) => c.startsWith("AUTH ")) ?? "";
       if (auth.split(" ").includes("PLAIN")) {
-        await conn.command(`AUTH PLAIN ${Buffer.from(`\0${server.user}\0${server.password}`, "utf8").toString("base64")}`, [235]);
+        await conn.command(`AUTH PLAIN ${Buffer.from(`\0${server.user}\0${server.password}`, "utf8").toString("base64")}`, [235], "SMTP AUTH PLAIN");
       } else if (auth.split(" ").includes("LOGIN")) {
-        await conn.command("AUTH LOGIN", [334]);
-        await conn.command(Buffer.from(server.user, "utf8").toString("base64"), [334]);
-        await conn.command(Buffer.from(server.password, "utf8").toString("base64"), [235]);
+        await conn.command("AUTH LOGIN", [334], "SMTP AUTH LOGIN");
+        await conn.command(Buffer.from(server.user, "utf8").toString("base64"), [334], "the SMTP login name");
+        await conn.command(Buffer.from(server.password, "utf8").toString("base64"), [235], "the SMTP password");
       } else {
         throw new SmtpError("The mail server offers no login method this client knows (PLAIN or LOGIN)");
       }

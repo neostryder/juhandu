@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -136,20 +136,48 @@ test("every script and stylesheet address carries the app's version, so an upgra
   }
 });
 
-test("the version changes when any file of the app changes, and stamping leaves other addresses alone", () => {
+test("only shipped assets are available to the static server and Docker", async (t) => {
+  const files = readdirSync(WEB, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) =>
+    join(entry.parentPath, entry.name).slice(WEB.length + 1).replaceAll("\\", "/"));
+  const docker = readFileSync(resolve(WEB, "../.dockerignore"), "utf8").trim().split(/\r?\n/);
+  assert.equal(docker[0], "**");
+  assert.deepEqual(docker.filter((line) => line.startsWith("!web/") && !line.endsWith("/")).map((line) => line.slice(5)).sort(), files.sort());
+  const shipped = new WebAssets(WEB);
+  for (const file of files) assert.ok(await shipped.read("/" + file, null), file);
+
+  const folder = mkdtempSync(join(tmpdir(), "juhandu-assets-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  mkdirSync(join(folder, "web"));
+  mkdirSync(join(folder, "private"));
+  writeFileSync(join(folder, "private", "icon-192.png"), "private fixture");
+  symlinkSync(join(folder, "private"), join(folder, "web", "icons"), "junction");
+  writeFileSync(join(folder, "web", "app.js"), "");
+  writeFileSync(join(folder, "web", ".env.production"), "private fixture");
+  writeFileSync(join(folder, "web", "extra.js"), "private fixture");
+  const local = new WebAssets(join(folder, "web"));
+  for (const path of ["/.env.production", "/extra.js", "/icons/icon-192.png", "/%2Fapp.js", "/%"]) {
+    assert.equal(await local.read(path, null), null, path);
+  }
+});
+
+test("the version changes when a shipped file changes, and stamping leaves other addresses alone", () => {
   const folder = mkdtempSync(join(tmpdir(), "juhandu-assets-"));
   try {
     mkdirSync(join(folder, "icons"));
     writeFileSync(join(folder, "app.js"), 'import "./a.js";\n');
-    writeFileSync(join(folder, "icons", "icon.svg"), "<svg/>");
+    writeFileSync(join(folder, "icons", "icon-192.png"), "icon");
     let now = 0;
     const assets = new WebAssets(folder, () => now);
     const first = assets.version;
     assert.equal(assets.version, first, "nothing changed");
-    writeFileSync(join(folder, "icons", "icon.svg"), "<svg></svg>");
+    writeFileSync(join(folder, "icons", "icon-192.png"), "new icon");
     assert.equal(assets.version, first, "the files are not looked at again within a second");
     now += 2_000;
     assert.notEqual(assets.version, first, "a changed file in a subfolder gives a new version");
+    const changed = assets.version;
+    writeFileSync(join(folder, ".env.production"), "private fixture");
+    now += 2_000;
+    assert.equal(assets.version, changed, "an unshipped file does not change the version");
 
     assert.equal(stampVersion('<script type="module" src="/app.js"></script><link rel="icon" href="/icons/icon.svg">', ".html", "v1"), '<script type="module" src="/app.js?v=v1"></script><link rel="icon" href="/icons/icon.svg">');
     assert.equal(stampVersion(`import "./a.js";\nimport { b } from "./b.js";\nconst url = "https://example.com/x.js";\nconst v = "${VERSION_MARK}";`, ".js", "v1"), `import "./a.js?v=v1";\nimport { b } from "./b.js?v=v1";\nconst url = "https://example.com/x.js";\nconst v = "v1";`);

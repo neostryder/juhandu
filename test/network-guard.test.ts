@@ -1,5 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
+import https from "node:https";
+import { createConnection } from "node:net";
+import type { AddressInfo } from "node:net";
+import { gzipSync } from "node:zlib";
 import { isPrivateHost, isPrivateName } from "../src/util/network.ts";
 import { fetchText } from "../src/sources/fetcher.ts";
 import { resolveSource } from "../src/sources/resolve.ts";
@@ -51,7 +56,7 @@ test("autodiscovery on a public page skips feed links that point at a private ad
   );
 });
 
-test("a name that resolves to a private address counts as private, and one that does not resolve is left to fail on its own", async () => {
+test("a name that resolves to a private address counts as private", async () => {
   const table: Record<string, string[]> = { "10.0.0.1.nip.io": ["10.0.0.1"], "rebind.example": ["93.184.216.34", "169.254.169.254"], "ok.example": ["93.184.216.34"], "v6.example": ["fd00::1"] };
   const resolve = async (host: string) => {
     const found = table[host];
@@ -74,4 +79,89 @@ test("a redirect to a name that resolves to a private address is stopped, and a 
   await assert.rejects(() => fetchText("https://start.example.com/feed", {}, fake, undefined, {}, resolve), /private/);
   const fromPrivate = await fetchText("https://start.example.com/feed", {}, fake, undefined, {}, async () => ["192.168.0.5"]);
   assert.equal(fromPrivate.status, 200);
+});
+
+test("the connection on each hop uses the addresses from the first lookup", async (t) => {
+  const lookups: string[] = [];
+  const resolve = async (host: string) => {
+    const addresses = lookups.includes(host) ? ["127.0.0.1"] : ["192.0.2.4", "2001:db8::4"];
+    lookups.push(host);
+    return addresses;
+  };
+  const checked: { host: string; addresses: string[] }[] = [];
+  const names: string[] = [];
+  const seen: (string | undefined)[][] = [];
+  const server = http.createServer((req, res) => {
+    seen.push([req.headers.host, req.headers.authorization]);
+    if (req.url === "/start") {
+      res.writeHead(302, { location: "https://redirect.example/feed" }).end();
+    } else {
+      res.writeHead(200, { "content-encoding": "gzip", etag: '"fixture"' }).end(gzipSync("feed"));
+    }
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+
+  const dial = ({ host, lookup }: http.ClientRequestArgs) => {
+    assert.ok(host && lookup);
+    return createConnection({
+      host, port, autoSelectFamily: true,
+      lookup: (name, options, callback) => lookup(name, options, (error, addresses) => {
+        if (error) return callback(error, "");
+        assert.ok(Array.isArray(addresses));
+        checked.push({ host: name, addresses: addresses.map(({ address }) => address) });
+        callback(null, [{ address: "127.0.0.1", family: 4 }]);
+      }),
+    });
+  };
+  t.mock.method(http.Agent.prototype, "createConnection", dial);
+  t.mock.method(https.Agent.prototype, "createConnection", (options: https.RequestOptions) => {
+    names.push(options.servername ?? "");
+    return dial(options);
+  });
+
+  const result = await fetchText("http://first.example/start", {}, fetch, undefined, { authorization: "Basic fixture" }, resolve);
+  assert.equal(result.finalUrl, "https://redirect.example/feed");
+  assert.equal(result.body, "feed");
+  assert.equal(result.etag, '"fixture"');
+  assert.deepEqual(lookups, ["first.example", "redirect.example"]);
+  assert.deepEqual(checked, [
+    { host: "first.example", addresses: ["192.0.2.4", "2001:db8::4"] },
+    { host: "redirect.example", addresses: ["192.0.2.4", "2001:db8::4"] },
+  ]);
+  assert.deepEqual(names, ["redirect.example"]);
+  assert.deepEqual(seen, [["first.example", "Basic fixture"], ["redirect.example", undefined]]);
+});
+
+test("a directly added private feed can redirect to a private host", async (t) => {
+  const hosts: (string | undefined)[] = [];
+  const server = http.createServer((req, res) => {
+    hosts.push(req.headers.host);
+    if (req.url === "/start") {
+      res.writeHead(302, { location: `http://other.local:${(server.address() as AddressInfo).port}/feed` }).end();
+    } else {
+      res.writeHead(200).end("feed");
+    }
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const result = await fetchText(`http://feed.local:${port}/start`, {}, fetch, undefined, {}, async () => ["127.0.0.1"]);
+  assert.equal(result.body, "feed");
+  assert.equal(result.privateAddress, true);
+  assert.deepEqual(hosts, [`feed.local:${port}`, `other.local:${port}`]);
+});
+
+test("a failed lookup stops before connecting", async (t) => {
+  const connect = t.mock.method(http.Agent.prototype, "createConnection", ({ host, lookup }: http.ClientRequestArgs) => {
+    assert.ok(host && lookup);
+    return createConnection({ host, port: 80, lookup });
+  });
+  const failure = Object.assign(new Error("Name not found"), { code: "ENOTFOUND" });
+  await assert.rejects(
+    () => fetchText("http://missing.example/feed", {}, fetch, undefined, {}, async () => { throw failure; }),
+    { message: "fetch failed", cause: failure },
+  );
+  assert.equal(connect.mock.callCount(), 1);
 });

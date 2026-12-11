@@ -3,7 +3,7 @@
 #
 #   backup-to-r2.sh              back up now
 #   backup-to-r2.sh latest       print the key of the newest backup
-#   backup-to-r2.sh restore OUT  download the newest backup to OUT (a .sqlite file) and check it; the live database is never touched
+#   backup-to-r2.sh restore OUT  validate the newest backup with Node 26 and create a new .sqlite file
 #
 # Settings come from the environment, or from the file named by JUHANDU_BACKUP_ENV (default: backup.env beside the compose file).
 #   JUHANDU_R2_ACCOUNT_ID, JUHANDU_R2_ACCESS_KEY_ID, JUHANDU_R2_SECRET_ACCESS_KEY   required
@@ -35,8 +35,7 @@ docker="${JUHANDU_BACKUP_DOCKER:-docker}"
 encrypt="${JUHANDU_BACKUP_ENCRYPT:-on}"
 passphrase="${JUHANDU_BACKUP_PASSPHRASE:-}"
 case "$encrypt" in
-  on) [ "${#passphrase}" -ge 16 ] || { echo "Set JUHANDU_BACKUP_PASSPHRASE to at least 16 characters, or set JUHANDU_BACKUP_ENCRYPT=off to upload unencrypted copies." >&2; exit 1; } ;;
-  off) ;;
+  on|off) ;;
   *) echo "JUHANDU_BACKUP_ENCRYPT must be on or off." >&2; exit 1 ;;
 esac
 endpoint="https://${JUHANDU_R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
@@ -44,7 +43,9 @@ prefix="juhandu/"
 
 work="$(mktemp -d)"
 inside=""
+restore=""
 cleanup() {
+  if [ -n "$restore" ]; then rm -f -- "$restore"; fi
   rm -rf "$work"
   if [ -n "$inside" ]; then "$docker" exec "$container" rm -f "$inside" >/dev/null 2>&1 || true; fi
 }
@@ -86,6 +87,8 @@ case "${1:-backup}" in
     ;;
   restore)
     out="${2:?Give the file to write, for example restore /tmp/juhandu-restored.sqlite}"
+    [ ! -e "$out" ] && [ ! -L "$out" ] || { echo "The restore destination already exists." >&2; exit 1; }
+    command -v node >/dev/null 2>&1 || { echo "Restoring a backup requires Node 26 or newer." >&2; exit 1; }
     key="$(latest_key)"
     [ -n "$key" ] || { echo "The bucket holds no backup." >&2; exit 1; }
     r2 -o "$work/restore.download" "$endpoint/$bucket/$key"
@@ -96,11 +99,43 @@ case "${1:-backup}" in
         ;;
       *) mv "$work/restore.download" "$work/restore.gz" ;;
     esac
-    gunzip -c "$work/restore.gz" >"$out" || { echo "The backup is damaged." >&2; exit 1; }
-    check_database "$out"
+    restore="$(mktemp -- "${out}.restore.XXXXXX")"
+    gunzip -c "$work/restore.gz" >"$restore" || { echo "The backup is damaged." >&2; exit 1; }
+    node --disable-warning=ExperimentalWarning -e '
+      const fs = require("node:fs");
+      const { DatabaseSync } = require("node:sqlite");
+      const [copy, dest] = process.argv.slice(1);
+      try {
+        const file = fs.openSync(copy, "r");
+        const header = Buffer.alloc(16);
+        try { fs.readSync(file, header); } finally { fs.closeSync(file); }
+        if (header.toString() !== "SQLite format 3\0") throw new Error();
+        const db = new DatabaseSync(copy, { readOnly: true });
+        try {
+          const check = db.prepare("PRAGMA integrity_check").all();
+          if (check.length !== 1 || check[0].integrity_check !== "ok") throw new Error();
+        } finally {
+          db.close();
+        }
+      } catch {
+        console.error("The database copy failed its integrity check.");
+        process.exit(1);
+      }
+      // A link publishes the complete copy and fails if another process created the destination.
+      try {
+        fs.linkSync(copy, dest);
+      } catch (error) {
+        console.error(error.code === "EEXIST" ? "The restore destination already exists." : "The validated copy could not be written to the restore destination.");
+        process.exit(1);
+      }
+    ' -- "$restore" "$out"
     echo "Restored $key to $out"
     ;;
   backup)
+    if [ "$encrypt" = "on" ] && [ "${#passphrase}" -lt 16 ]; then
+      echo "Set JUHANDU_BACKUP_PASSPHRASE to at least 16 characters, or set JUHANDU_BACKUP_ENCRYPT=off to upload unencrypted copies." >&2
+      exit 1
+    fi
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"
     inside="/tmp/juhandu-backup-$stamp.sqlite"
     # VACUUM INTO writes a consistent copy while the app keeps running.
