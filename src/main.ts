@@ -84,7 +84,8 @@ function dailyBriefingDue(now: Date): boolean {
   const hour = Number(process.env["JUHANDU_BRIEFING_HOUR"] ?? 7);
   if (now.getHours() < hour) return false;
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  return !store.listBriefings(10).some((b) => b.kind === "daily" && Date.parse(b.createdAt) >= start);
+  const daily = store.latestDailyBriefing();
+  return !daily || Date.parse(daily.createdAt) < start;
 }
 const appDeps: AppDeps = { store, ingestor, secrets, watch, processor: models.processor, briefer, pipes, proposer: models.proposer, ask: models.ask, notifier, mcp, mail, settings, publicHosts, webRoot: join(root, "web"), version };
 if (models.videoReader) appDeps.videoReader = models.videoReader;
@@ -138,6 +139,7 @@ async function tick(): Promise<void> {
     }
     const delivered = await notifier.deliverDue();
     if (delivered.sent || delivered.failed) console.log(`Briefing delivery: ${delivered.sent} sent, ${delivered.failed} failed or waiting to retry`);
+    if (delivered.acknowledged) console.log(`The notification relay acknowledged ${delivered.acknowledged} briefing notice${delivered.acknowledged === 1 ? "" : "s"}.`);
     if (processed.embedded || processed.decided) console.log(`Embedded ${processed.embedded}, judged ${processed.decided}, ${processed.queued} waiting for a model`);
   } catch (error) {
     console.error("Polling failed:", error);

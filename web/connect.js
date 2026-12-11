@@ -453,7 +453,7 @@ class VzConnect extends HTMLElement {
 
   cogitatorCard() {
     const c = this.settings.cogitator;
-    const url = this.textField("Address (only if Cogitator runs on another computer)", c.url, { type: "url", placeholder: "http://192.168.1.10:7860", inputMode: "url" });
+    const url = this.textField("Address (only if Cogitator runs on another computer)", c.url, { type: "url", placeholder: "http://cogitator.example.com:8080", inputMode: "url" });
     const interactive = this.keyField("Key for work you wait on", c.interactiveKey);
     const background = this.keyField("Key for background work", c.backgroundKey);
     const note = this.note("cogitator");
@@ -717,8 +717,14 @@ class VzConnect extends HTMLElement {
     const note = el("p", { class: "last", role: "status" });
     const last = channel.last;
     if (last) {
-      note.textContent = last.status === "sent" ? `The last briefing went out ${new Date(last.at).toLocaleString()}.` : `${last.status === "retry" ? "The last send failed and will be tried again" : "The last send failed and was given up"}: ${last.error}`;
-      note.classList.toggle("bad", last.status !== "sent");
+      if (last.status === "acknowledged") {
+        note.textContent = `The notification relay acknowledged the last briefing notice ${new Date(last.at).toLocaleString()}.`;
+      } else if (last.status === "sent") {
+        note.textContent = last.error || `The last briefing went out ${new Date(last.at).toLocaleString()}.`;
+      } else {
+        note.textContent = `${last.status === "retry" ? "The last send failed and will be tried again" : "The last send failed and was given up"}: ${last.error}`;
+        note.classList.add("bad");
+      }
     }
     const save = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "primary", text: "Save" }));
     const test = /** @type {HTMLButtonElement} */ (el("button", { type: "button", text: "Send a test" }));

@@ -1,11 +1,10 @@
 import { COMMON_FEED_PATHS, discoverFeeds } from "./discover.ts";
-import { fetchText, assertHttpUrl, resolverFor } from "./fetcher.ts";
+import { fetchText, assertHttpUrl } from "./fetcher.ts";
 import type { FetchLike } from "./fetcher.ts";
 import { FeedParseError, parseFeed } from "./feed-parser.ts";
 import type { ParsedFeed } from "./feed-parser.ts";
 import { parseYoutubeUrl, resolveYoutubeFeed } from "./youtube.ts";
 import type { SourceKind } from "../store/store.ts";
-import { isPrivateName } from "../util/network.ts";
 
 export interface ResolvedSource {
   kind: SourceKind;
@@ -18,9 +17,9 @@ export interface ResolvedSource {
 /** Login headers only go to the address the reader typed, never to other sites a page links to. */
 type HeadersFor = (url: string) => Record<string, string>;
 
-async function tryFeed(url: string, fetchImpl: FetchLike, headersFor: HeadersFor): Promise<{ finalUrl: string; feed: ParsedFeed } | null> {
+async function tryFeed(url: string, fetchImpl: FetchLike, headersFor: HeadersFor, allowPrivate = true): Promise<{ finalUrl: string; feed: ParsedFeed } | null> {
   try {
-    const result = await fetchText(url, {}, fetchImpl, undefined, headersFor(url));
+    const result = await fetchText(url, {}, fetchImpl, undefined, headersFor(url), undefined, allowPrivate);
     if (result.status >= 400 || !result.body) return null;
     return { finalUrl: result.finalUrl, feed: parseFeed(result.body) };
   } catch (error) {
@@ -54,11 +53,8 @@ export async function resolveSource(input: string, fetchImpl: FetchLike = fetch,
   const candidates = discoverFeeds(first.body, first.finalUrl).map((d) => d.url);
   for (const path of COMMON_FEED_PATHS) candidates.push(new URL(path, first.finalUrl).toString());
   // A page the reader typed may sit on a private network on purpose, but a public page cannot point the search at one.
-  const resolve = resolverFor(fetchImpl);
-  const pagePrivate = await isPrivateName(new URL(first.finalUrl).hostname, resolve);
   for (const candidate of [...new Set(candidates)]) {
-    if (!pagePrivate && (await isPrivateName(new URL(candidate).hostname, resolve))) continue;
-    const hit = await tryFeed(candidate, fetchImpl, headersFor);
+    const hit = await tryFeed(candidate, fetchImpl, headersFor, first.privateAddress);
     if (hit) return { kind: "feed", feedUrl: hit.finalUrl, title: hit.feed.title, siteUrl: hit.feed.siteUrl || first.finalUrl, feed: hit.feed };
   }
   throw new Error("No feed found at that address");

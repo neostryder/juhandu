@@ -1,7 +1,8 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import type { LookupFunction } from "node:net";
 
-/** True when a host name or address points at this machine or a private network, so a public page should not be able to steer a fetch there. Name lookups are not resolved here: only literal addresses and reserved names are caught. See isPrivateName for the check that also resolves a name. */
+/** True when a host name or address points at this machine or a private network, so a public page should not be able to steer a fetch there. Name lookups are not resolved here: only literal addresses and reserved names are caught. See checkHost for the check that also resolves a name. */
 export function isPrivateHost(rawHost: string): boolean {
   const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (!host) return true;
@@ -35,19 +36,30 @@ export type HostResolver = (host: string) => Promise<string[]>;
 
 export const resolveHost: HostResolver = async (host) => (await lookup(host, { all: true })).map((a) => a.address);
 
-/**
- * Like isPrivateHost, and a name that looks public is also looked up: a name that resolves to a private or reserved address counts as private,
- * which catches wildcard names such as 10.0.0.1.nip.io and a publisher's own name pointed at an internal address. A name that does not resolve is
- * left to fail when the request is made. The answer can still change between this lookup and the connection, so a name that is rebound after the
- * check is not caught.
- */
 export async function isPrivateName(rawHost: string, resolve: HostResolver | undefined): Promise<boolean> {
-  if (isPrivateHost(rawHost)) return true;
+  return (await checkHost(rawHost, resolve, false)).isPrivate;
+}
+
+/** The request must use the DNS answers that determined whether the destination is private. */
+export async function checkHost(rawHost: string, resolve: HostResolver | undefined, allowPrivate: boolean): Promise<{ isPrivate: boolean; lookup?: LookupFunction }> {
+  const isPrivate = isPrivateHost(rawHost);
   const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "");
-  if (!resolve || isIP(host) !== 0) return false;
+  if (!resolve || isIP(host) || (isPrivate && !allowPrivate)) return { isPrivate };
   try {
-    return (await resolve(host)).some((address) => isPrivateHost(address));
-  } catch {
-    return false;
+    const addresses = (await resolve(host)).map((address) => ({ address, family: isIP(address) }));
+    if (addresses.length === 0 || addresses.some(({ family }) => family === 0)) {
+      throw Object.assign(new Error("No usable addresses found for " + host), { code: "ENOTFOUND" });
+    }
+    return {
+      isPrivate: isPrivate || addresses.some(({ address }) => isPrivateHost(address)),
+      lookup: (_host, options, callback) => {
+        const first = addresses[0]!;
+        if (options.all) callback(null, addresses);
+        else callback(null, first.address, first.family);
+      },
+    };
+  } catch (error) {
+    const cause = error instanceof Error ? error : new Error("Host lookup failed");
+    return { isPrivate, lookup: (_host, _options, callback) => callback(cause, "") };
   }
 }

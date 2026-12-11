@@ -166,7 +166,13 @@ test("A typed server is asked for the lane's own model, Jev for its own, and an 
   assert.equal(laneModel("adapter-{lane}", "wants"), "adapter-wants");
 
   const logged: JudgmentEntry[] = [];
-  const built = buildJudge({ JUHANDU_JUDGE: "typed", JUHANDU_TYPED_ACTS: "1", JUHANDU_TYPED_URLS: "http://typed.test", JUHANDU_TYPED_MODEL: "forced" }, { provider: null, log: (e) => logged.push(e), fetch: fetchImpl });
+  const url = "http://typed.test/Case/Sensitive/v1/systemone";
+  const built = buildJudge({ JUHANDU_JUDGE: "typed", JUHANDU_TYPED_ACTS: "1", JUHANDU_TYPED_URLS: ` ${url} `, JUHANDU_TYPED_MODEL: "forced" }, {
+    provider: null, log: (e) => logged.push(e), fetch: async (input, init) => {
+      assert.equal(String(input), url);
+      return fetchImpl(input, init);
+    },
+  });
   await built.judge!.yesNo(q, { tier: "public", priority: "background", lane: "pipe_ask" });
   assert.equal(seen.at(-1), "forced");
   assert.equal(logged[0]!.lane, "pipe_ask");

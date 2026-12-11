@@ -34,6 +34,8 @@ Model API keys, feed logins, the email password, the Telegram token, the Discord
 
 A feed can log in with a private link, a user name and password, a request header or a session cookie. The login is kept in the secret store under `source/<id>`. For a private link, the database holds only the site's origin and a random marker, and the API shows only the origin. Login headers go only to the origin the feed was added with: redirects are followed one at a time, and a redirect to another origin is fetched without the login. A login header cannot replace `Host`, `Cookie`, `Content-Length`, the proxy headers or other headers that control the connection. In the web app, login fields are password inputs that are cleared after saving, and the server only ever says whether a login is set.
 
+Feed requests connect directly to the addresses checked for each request. Redirects and feed links from a public address are blocked when the destination resolves to a private address. A feed added directly by its private network address still works.
+
 ## Where data goes
 
 The server contacts the feeds you subscribe to, YouTube when you add a channel or playlist and when the video reader reads a video, and the services you configure, such as model endpoints, Gemini, the Jev service or a delivery channel. [DEPENDENCIES.md](DEPENDENCIES.md) lists every service and what it is sent. The web page loads two fonts from Google Fonts, so your browser contacts fonts.googleapis.com and fonts.gstatic.com.

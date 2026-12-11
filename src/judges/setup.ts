@@ -37,7 +37,7 @@ function list(value: string | undefined): string[] {
 /** Self-hosted typed-decision servers: JUHANDU_TYPED_URLS is a comma separated list of base URLs. */
 function typedEndpoints(env: Env): SystemOneEndpoint[] {
   const model = env["JUHANDU_TYPED_MODEL"] ?? "default";
-  return list(env["JUHANDU_TYPED_URLS"]).map((baseUrl, i) => ({ name: `typed-${i + 1}`, baseUrl, model, local: true }));
+  return (env["JUHANDU_TYPED_URLS"] ?? "").split(",").map((url) => url.trim()).filter(Boolean).map((baseUrl, i) => ({ name: `typed-${i + 1}`, baseUrl, model, local: true }));
 }
 
 function jevKey(env: Env): string | undefined {
