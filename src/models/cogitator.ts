@@ -106,7 +106,7 @@ function reachableDiscovery(doc: Discovery, gatewayUrl: string): Discovery {
   return doc;
 }
 
-/** A chain entry or served-model header can name the machine that answered ("model@bilbo"). The same model on another machine gives the same vectors, so only the model counts. */
+/** A chain entry or served-model header can name the machine that answered ("model@alpha"). The same model on another machine gives the same vectors, so only the model counts. */
 function baseModel(model: string): string {
   return model.replace(/@[\w.-]+$/, "");
 }

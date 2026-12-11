@@ -21,7 +21,7 @@ const INJECTION_PATTERNS = [
   /\bnew instructions?:/i,
 ];
 
-/** Article text is hostile input. This only flags text that talks to the model, so the reader can see it; the real defence is that the summarizer has no tools and returns typed output. */
+/** Article text is hostile input. This only flags text that talks to the model, so the reader can see it; the real defense is that the summarizer has no tools and returns typed output. */
 export function looksLikeInjection(text: string): boolean {
   return INJECTION_PATTERNS.some((pattern) => pattern.test(text));
 }

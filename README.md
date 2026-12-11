@@ -2,7 +2,21 @@
 
 Juhandu is a self-hosted feed reader that reads your feeds for you. It polls RSS, Atom, and JSON feeds, YouTube channels and playlists, iCalendar (.ics) calendars, and ordinary sites it can find a feed for. It hides what your rules say to hide, learns what you like from your votes, writes a one-sentence summary of each item it shows, merges the same story from several sources into one line, and has a briefing ready each morning. It runs as one Node process with one SQLite file and serves a web app you can install on a phone or desktop and read offline.
 
-The AI parts run on a model server on your own machine or on any OpenAI-style endpoint you point it at. Without a model, Juhandu still works as a reader: rules that need no model keep hiding and sorting items, and briefings and pipes show headlines in place of summaries.
+The AI features use a model server you connect. Chat can run locally or through a hosted OpenAI-style endpoint. Embeddings use an endpoint that Juhandu trusts as local. Without a model, Juhandu still works as a reader: rules that need no model keep hiding and sorting items, and briefings and pipes show headlines in place of summaries.
+
+## Quick start
+
+With Node 26 or newer, clone the project and run it from its folder.
+
+```
+git clone https://github.com/neostryder/juhandu.git
+cd juhandu
+node src/main.ts
+```
+
+Open http://127.0.0.1:8787. In **Reading**, paste a feed or website address and choose **Add**. Juhandu saves its data in the project's `data` folder by default.
+
+**Docker option.** With Docker and the Docker Compose plugin installed, run `docker compose up -d --build` from the project folder and open the same address. The [setup guide](docs/SETUP.md#running-in-docker) covers container settings.
 
 ## There is no sign-in yet
 
@@ -45,7 +59,7 @@ Every feed has a tier, public or private, which decides where its items may be s
 
 ### Importing from another reader
 
-The Feeds screen imports an OPML file from Inoreader or any reader that exports one, up to 2000 feeds. Folders come along, with nested folders joined by ` / `, and a preview lets you untick feeds and pick the tier for the whole import. Nothing is fetched during the import; the poller picks the new feeds up on its next rounds. Once they have come in, a catch-up step offers to build a briefing from everything unread and then to mark it all read. A feed whose address carries a login (a name and password before the host, or a query value under a name such as token, key, secret, auth, or session) comes in as a private link: it goes in the private tier whatever tier you picked, the feed list shows only its host, and the real address is kept in the secret store and never appears in the preview. If no secret store is set up, those feeds are skipped and the result says how many.
+The Feeds screen imports an OPML file from Inoreader or any reader that exports one, up to 2000 feeds. Folders come along, with nested folders joined by ` / `, and a preview lets you untick feeds and pick the tier for the whole import. Nothing is fetched during the import; the poller picks the new feeds up on its next rounds. Once they have come in, a catch-up step offers to build a briefing from eligible unread items and then to mark all unread items read. A feed whose address carries a login (a name and password before the host, or a query value under a name such as token, key, secret, auth, or session) comes in as a private link: it goes in the private tier whatever tier you picked, the feed list shows only its host, and the real address is kept in the secret store and never appears in the preview. If no secret store is set up, those feeds are skipped and the result says how many.
 
 ### Rules
 
@@ -93,7 +107,7 @@ stateDiagram-v2
 
 *Source of truth: `src/proposals/proposer.ts`, `src/taste/meter.ts`, and `src/rules/rules.ts`. Automatic promotion also requires the Wilson lower-bound checks in `meter.ts`.*
 
-Every item gets an embedding from your embedding model. Like or dislike an item and, if you want, add a one-line reason. Juhandu uses your votes to order the briefing; taste alone never hides anything. Now and then the Reading screen asks about an item the model is unsure of, at most three a day by default, and the Rules screen changes the number or switches it off.
+Juhandu uses an embedding model to learn from your likes and dislikes when one is configured. Each vote can include a one-line reason. Juhandu uses your votes to order the briefing, and taste alone never hides anything. The Reading screen sometimes asks about an item the model is unsure of, up to three times a day by default. The Rules screen changes the number or switches off those questions.
 
 When enough of your votes point the same way, a model drafts a rule from them, tests it against your past votes and offers it on the Rules screen. An accepted proposal is tried quietly until it passes a promotion meter: 30 votes at 95 percent agreement, or 50 votes at 98 percent for a rule that would match a tenth or more of your items. A live learned rule still lets 1 in 20 of its matches through so you can check it is still right. Proposals need both a chat model and an embedding model.
 
@@ -109,7 +123,7 @@ When several feeds carry the same story, Juhandu finds likely pairs by embedding
 
 ### Briefings
 
-A daily briefing is built once a day after the hour set by `JUHANDU_BRIEFING_HOUR` (7 by default, in the server's local time). It covers the last 24 hours of unread items, up to 12 per folder, with pinned items first, then by taste, then by time. The Briefing screen has Write my briefing for an on-demand one and Plain text for a Markdown copy. Briefings are stored, and the catch-up briefing covers everything unread.
+A daily briefing is built once a day after the hour set by `JUHANDU_BRIEFING_HOUR` (7 by default, in the server's local time). It covers the last 24 hours of unread items, up to 12 per folder, with pinned items first, then by taste, then by time. The Briefing screen has Write my briefing for an on-demand one and Plain text for a Markdown copy. Briefings are stored. The catch-up briefing covers eligible unread items with no time window and lists up to 8 entries per folder. It leaves out items you disliked.
 
 ### Pipes
 
@@ -117,7 +131,7 @@ The Pipes screen builds new feeds from your existing ones with a form. A pipe re
 
 ### Delivery
 
-The Connect screen sends the daily briefing by email, Telegram or Discord. Email goes through Juhandu's own SMTP client (STARTTLS on port 587 by default, or TLS, or none for a local relay), and it will not send a password over an unencrypted link to anything but this machine. Discord delivery either posts to a channel through a webhook or has a Discord bot send you a direct message. Items from private feeds are left out of every message by default; email can be told to include them, and Telegram and Discord never can. A failed send is retried up to three times. Only the latest daily briefing from the past 30 hours goes out automatically, and Send the latest briefing now sends one by hand.
+The Connect screen sets up briefing delivery by email over SMTP, by Telegram bot, and by Discord webhook or bot direct message. Only email can include private items, and it does so only when enabled in the email settings. Juhandu sends the latest daily briefing automatically while it is less than 30 hours old and retries a failed send up to twice. **Send the latest briefing now** sends the newest stored briefing on demand. The [setup guide](docs/SETUP.md#briefing-delivery) explains how to configure and test each channel.
 
 ### AI assistants
 
@@ -200,31 +214,11 @@ flowchart TD
 
 Juhandu needs Node 26 or newer. Node runs the TypeScript source directly by stripping the types, so there is no build step, and Juhandu has no runtime npm dependencies ([DEPENDENCIES.md](DEPENDENCIES.md) lists what it does use).
 
-AI features need an embedding model and a chat model, on your own machine or behind an OpenAI-style API. The video reader can also use yt-dlp, ffmpeg, a Google API key for Gemini, a speech-to-text server and a vision server. All of these are optional.
-
-## Getting started
-
-```
-git clone https://github.com/neostryder/juhandu.git
-cd juhandu
-pnpm start
-```
-
-Open http://127.0.0.1:8787 and add a feed from the Reading screen. Data goes in a `data` folder in the project unless `JUHANDU_DATA` names another one. `pnpm install` is needed only for the type checker.
-
-Until its steps are done or it is hidden, a short Getting started list on the Briefing and Reading screens covers the first steps: add a feed, connect a chat model, set up video reading, and choose where the briefing goes. Each step links to the place that does it.
-
-Juhandu also runs in Docker. From the project folder, this builds the image and starts it on http://127.0.0.1:8787:
-
-```
-docker compose up -d --build
-```
-
-[docs/SETUP.md](docs/SETUP.md#running-in-docker) covers settings, secrets, model servers on the host, video tools and upgrades for the container.
+Chat and embedding models can be configured independently. The chat model writes summaries, the embedding model supports taste, and rule proposals require both. The video reader can also use yt-dlp, ffmpeg, a Google API key for Gemini, a speech-to-text server, and a vision server. All of these are optional.
 
 ## Connecting models
 
-The Connect screen connects models while Juhandu runs: it saves each key in the secret store, tests the connection, and applies the change without a restart. Environment variables work too, and they win over anything saved on the screen. To turn on the AI features that way, point `JUHANDU_EMBED_URL` and `JUHANDU_CHAT_URL` at any OpenAI-style embedding and chat endpoints, such as a model server running on this machine. The start-up log says which model adapter Juhandu chose, or that AI features are off. [docs/SETUP.md](docs/SETUP.md) lists every setting, explains the judges and the optional integrations, and covers secrets and the command-line tools.
+The Connect screen connects models while Juhandu runs: it saves each key in the secret store, tests the connection, and applies the change without a restart. Environment variables work too, and they win over anything saved on the screen. Set `JUHANDU_CHAT_URL` to an OpenAI-style chat endpoint. For embeddings, set `JUHANDU_EMBED_URL` to an OpenAI-style endpoint on this machine or set `JUHANDU_EMBED_LOCAL=1` for an address you trust with your feed text. The start-up log says which model adapter Juhandu chose, or that AI features are off. The [setup guide](docs/SETUP.md) covers environment settings, judges, optional integrations, secrets, and command-line tools.
 
 ## Privacy
 

@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/api/server.ts";
 import { Ingestor } from "../src/ingest/ingest.ts";
@@ -109,6 +112,40 @@ test("saved endpoint values fill the environment, and a variable that is set alw
   assert.equal(chat.key.from, "saved");
   assert.ok(!JSON.stringify(view).includes(SECRET), "the key itself is never part of the status");
   assert.equal(view.host.active, "openai");
+});
+
+test("migrated embedding defaults preserve the tag and give way to a different saved or explicit endpoint", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "juhandu-launch-"));
+  const store = new Store(":memory:");
+  t.after(() => {
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  const url = "http://127.0.0.1:8181/v1";
+  const model = "fixture-embedding";
+  const tag = "fixture-tag";
+  writeFileSync(join(dataDir, "launch-settings.json"), JSON.stringify({ environment: { JUHANDU_EMBED_URL: url, JUHANDU_EMBED_MODEL: model, JUHANDU_EMBED_TAG: tag } }));
+  const secrets = new SecretStore([new MemBackend()]);
+  const settings = new AppSettings({ store, secrets, env: {}, dataDir, resolve, finder: noPrograms, container: false });
+  const migrated = await settings.effectiveEnv();
+  assert.equal(migrated["JUHANDU_EMBED_URL"], url);
+  assert.equal(migrated["JUHANDU_EMBED_MODEL"], model);
+  assert.equal(migrated["JUHANDU_EMBED_TAG"], tag);
+  assert.equal((await settings.status()).endpoints.find((e) => e.id === "embed")?.url.value, url);
+
+  await settings.saveEndpoint("embed", { url, model, confirmAddress: true });
+  assert.equal((await settings.effectiveEnv())["JUHANDU_EMBED_TAG"], tag);
+  await settings.saveEndpoint("embed", { url: "https://models.example.com/v1", model: "saved-model", local: true });
+  const saved = await settings.effectiveEnv();
+  assert.equal(saved["JUHANDU_EMBED_URL"], "https://models.example.com/v1");
+  assert.equal(saved["JUHANDU_EMBED_MODEL"], "saved-model");
+  assert.equal(saved["JUHANDU_EMBED_TAG"], "saved-model");
+
+  const explicit = new AppSettings({ store, secrets, env: { JUHANDU_EMBED_URL: url, JUHANDU_EMBED_MODEL: "new-model", JUHANDU_EMBED_TAG: "new-tag" }, dataDir });
+  const effective = await explicit.effectiveEnv();
+  assert.equal(effective["JUHANDU_EMBED_URL"], url);
+  assert.equal(effective["JUHANDU_EMBED_MODEL"], "new-model");
+  assert.equal(effective["JUHANDU_EMBED_TAG"], "new-tag");
 });
 
 test("a value set by the server cannot be changed from the screen", async () => {
